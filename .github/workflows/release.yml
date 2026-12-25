@@ -21,6 +21,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Resolve release tag
         id: meta
@@ -83,21 +85,82 @@ jobs:
           }
           $hashes | Set-Content -Path release_assets/SHA256SUMS.txt -Encoding utf8
 
+      - name: Build release notes from CHANGELOG.md
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $tagNoV = $tag.TrimStart('v', 'V')
+          New-Item -ItemType Directory -Force -Path release_assets | Out-Null
+
+          $sectionLines = [System.Collections.Generic.List[string]]::new()
+          if (Test-Path 'CHANGELOG.md') {
+            $lines = Get-Content 'CHANGELOG.md' -Encoding utf8
+            $capturing = $false
+            foreach ($line in $lines) {
+              if ($line -match '^##\s+\[?v?([^\]\s]+)\]?') {
+                if ($capturing) { break }
+                if ($Matches[1] -eq $tagNoV) {
+                  $capturing = $true
+                  continue
+                }
+              }
+              elseif ($capturing) {
+                $sectionLines.Add($line)
+              }
+            }
+          }
+
+          $changelogBody = ($sectionLines -join "`n").Trim()
+
+          $allTags = @(git tag --list 'v*' --sort=-v:refname)
+          $prevTag = $null
+          $foundSelf = $false
+          foreach ($t in $allTags) {
+            if ($t -eq $tag) { $foundSelf = $true; continue }
+            if ($foundSelf) { $prevTag = $t; break }
+          }
+          if (-not $foundSelf -and $allTags.Count -gt 0) {
+            $prevTag = $allTags[0]
+          }
+
+          if ([string]::IsNullOrWhiteSpace($changelogBody)) {
+            $range = if ($prevTag) { "$prevTag..HEAD" } else { 'HEAD' }
+            $commits = @(git log $range --no-merges --pretty=format:'- %s (%h)')
+            if ($commits.Count -gt 0) {
+              $changelogBody = "### 更新内容`n`n" + ($commits -join "`n")
+            } else {
+              $changelogBody = "### 更新内容`n`n- 常规构建与维护更新"
+            }
+          }
+
+          $noteParts = [System.Collections.Generic.List[string]]::new()
+          $noteParts.Add("## 更新说明 ($tag)")
+          $noteParts.Add("")
+          $noteParts.Add($changelogBody)
+          if ($prevTag) {
+            $noteParts.Add("")
+            $noteParts.Add("**完整改动对比**：https://github.com/${{ github.repository }}/compare/$prevTag...$tag")
+          }
+          $noteParts.Add("")
+          $noteParts.Add("---")
+          $noteParts.Add("")
+          $noteParts.Add("## 下载说明")
+          $noteParts.Add("")
+          $noteParts.Add('- **普通玩家推荐下载 `*-portable.zip`（免装 .NET 环境便携版）**：解压后直接双击 `ItTakesOneController.exe` 即可运行。')
+          $noteParts.Add('- 已安装 .NET 10 Desktop Runtime 的用户可下载轻量版 `*-lite.zip`（约 550 KB）。')
+          $noteParts.Add("")
+          $noteParts.Add("> **运行前置条件**：请先安装官方虚拟手柄驱动 [**ViGEmBus**](https://github.com/nefarius/ViGEmBus/releases)（安装后重启电脑即可）。")
+          $noteParts.Add(">")
+          $noteParts.Add("> 本工具为纯外置绿色程序，不修改《双人成行》游戏本体文件，关闭后即自动拔出虚拟手柄并恢复系统原状。")
+
+          ($noteParts -join "`n") | Set-Content -Path release_assets/RELEASE_NOTES.md -Encoding utf8
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
           name: "双人成行 · 单人双柄切控器 ${{ steps.meta.outputs.tag }}"
-          generate_release_notes: true
-          body: |
-            ## 下载说明
-
-            - **普通玩家推荐下载 `*-portable.zip`（免装 .NET 环境便携版）**：解压后直接双击 `ItTakesOneController.exe` 即可运行。
-            - 已安装 .NET 10 Desktop Runtime 的用户可下载轻量版 `*-lite.zip`（约 550 KB）。
-
-            > **运行前置条件**：请先安装官方虚拟手柄驱动 [**ViGEmBus**](https://github.com/nefarius/ViGEmBus/releases)（安装后重启电脑即可）。
-            >
-            > 本工具为纯外置绿色程序，不修改《双人成行》游戏本体文件，关闭后即自动拔出虚拟手柄并恢复系统原状。
+          body_path: release_assets/RELEASE_NOTES.md
           files: |
             release_assets/ItTakesOneController-*-win-x64-portable.zip
             release_assets/ItTakesOneController-*-win-x64-lite.zip
