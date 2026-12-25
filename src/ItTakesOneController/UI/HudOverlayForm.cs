@@ -7,15 +7,53 @@ namespace ItTakesOneController.UI;
 
 /// <summary>
 /// 全 DPI 自适应、无紫边置顶透明鼠标穿透游戏内 HUD 状态条。
+/// 底部按键对照采用「Xbox 经典配色徽章 + 高亮加粗键名」成对微胶囊分组展示，一眼精准配对。
 /// </summary>
 public sealed class HudOverlayForm : Form
 {
     private static readonly Color ChromaKey = Color.FromArgb(1, 2, 3);
 
+    // Xbox 经典按键配色 + 肩键/扳机区分色
+    private static readonly Color XboxGreen = Color.FromArgb(34, 197, 94);
+    private static readonly Color XboxRed = Color.FromArgb(239, 68, 68);
+    private static readonly Color XboxBlue = Color.FromArgb(56, 189, 248);
+    private static readonly Color XboxYellow = Color.FromArgb(250, 204, 21);
+    private static readonly Color ShoulderViolet = Color.FromArgb(167, 139, 250);
+    private static readonly Color ShoulderTeal = Color.FromArgb(45, 212, 191);
+    private static readonly Color TriggerOrange = Color.FromArgb(251, 146, 60);
+    private static readonly Color TriggerAmber = Color.FromArgb(251, 191, 36);
+    private static readonly Color StickSilver = Color.FromArgb(148, 163, 184);
+
+    private readonly record struct KeyHintPair(
+        string PadLabel,
+        string KeyLabel,
+        Color PadColor,
+        bool IsCircle,
+        bool DarkTextOnPad,
+        bool GroupBreakBefore = false);
+
+    private static readonly KeyHintPair[] KeyHintPairs =
+    [
+        // 第 1 组：Xbox 四色主功能键
+        new("A",  "空格",   XboxGreen,      IsCircle: true,  DarkTextOnPad: true),
+        new("B",  "Q/Ctrl", XboxRed,        IsCircle: true,  DarkTextOnPad: false),
+        new("X",  "Shift",  XboxBlue,       IsCircle: true,  DarkTextOnPad: true),
+        new("Y",  "E",      XboxYellow,     IsCircle: true,  DarkTextOnPad: true),
+        // 第 2 组：肩键
+        new("RB", "F",      ShoulderViolet, IsCircle: false, DarkTextOnPad: true,  GroupBreakBefore: true),
+        new("LB", "G",      ShoulderTeal,   IsCircle: false, DarkTextOnPad: true),
+        // 第 3 组：扳机 & 摇杆键
+        new("RT", "左键",   TriggerOrange,  IsCircle: false, DarkTextOnPad: true,  GroupBreakBefore: true),
+        new("LT", "右键",   TriggerAmber,   IsCircle: false, DarkTextOnPad: true),
+        new("R3", "中键",   StickSilver,    IsCircle: false, DarkTextOnPad: true)
+    ];
+
+    private readonly record struct RichSegment(string Text, Color Color, bool Bold);
+
     private RouterTelemetrySnapshot? _snapshot;
     private bool _showKeyHints = true;
-    private int _logicalWidth = 620;
-    private int _logicalHeight = 72;
+    private int _logicalWidth = 740;
+    private int _logicalHeight = 80;
 
     public HudOverlayForm()
     {
@@ -27,7 +65,7 @@ public sealed class HudOverlayForm : Form
         BackColor = ChromaKey;
         TransparencyKey = ChromaKey;
         DoubleBuffered = true;
-        Opacity = 0.93;
+        Opacity = 0.94;
         ApplyScaledSize();
     }
 
@@ -77,8 +115,8 @@ public sealed class HudOverlayForm : Form
         _snapshot = snapshot;
         _showKeyHints = showKeyHints;
 
-        int targetW = showKeyHints ? 620 : 480;
-        int targetH = showKeyHints ? 74 : 44;
+        int targetW = showKeyHints ? 740 : 500;
+        int targetH = showKeyHints ? 80 : 44;
 
         if (_logicalWidth != targetW || _logicalHeight != targetH)
         {
@@ -102,19 +140,31 @@ public sealed class HudOverlayForm : Form
 
         Color accent;
         string mainText;
-        string subText;
+        RichSegment[] subSegments;
 
         if (snap is null || !snap.IsCapturing)
         {
             accent = UiTheme.SuccessGreen;
             mainText = "自由鼠标";
-            subText = "进入「选择角色」界面后按 F12 开启接管";
+            subSegments =
+            [
+                new("进入「选择角色」界面后按 ", UiTheme.TextSecondary, false),
+                new("F12", UiTheme.TextPrimary, true),
+                new(" 开启双柄接管", UiTheme.TextSecondary, false)
+            ];
         }
         else if (!snap.IsGameWindowFocused)
         {
             accent = UiTheme.TextSecondary;
             mainText = "等待游戏";
-            subText = "切入游戏自动接管 · F12 松鼠 · F10 隐藏";
+            subSegments =
+            [
+                new("切入游戏自动接管  ·  ", UiTheme.TextSecondary, false),
+                new("F12", UiTheme.TextPrimary, true),
+                new(" 松鼠  ·  ", UiTheme.TextSecondary, false),
+                new("F10", UiTheme.TextPrimary, true),
+                new(" 隐藏", UiTheme.TextSecondary, false)
+            ];
         }
         else
         {
@@ -123,17 +173,27 @@ public sealed class HudOverlayForm : Form
                 case ControlMode.SinglePlayer1:
                     accent = UiTheme.CodyBlue;
                     mainText = "P1 科迪";
-                    subText = "Tab 切人 · C 锁键切人 · ~ 双人同步 · 按住 Alt 松鼠标";
+                    subSegments = BuildActiveSubSegments();
                     break;
                 case ControlMode.SinglePlayer2:
                     accent = UiTheme.MayOrange;
                     mainText = "P2 小梅";
-                    subText = "Tab 切人 · C 锁键切人 · ~ 双人同步 · 按住 Alt 松鼠标";
+                    subSegments = BuildActiveSubSegments();
                     break;
                 default:
                     accent = UiTheme.SyncPurple;
                     mainText = "双人同步";
-                    subText = "~ / Tab 退出同步 · R 清空锁键 · F12 松鼠标";
+                    subSegments =
+                    [
+                        new("~", UiTheme.SyncPurple, true),
+                        new(" / ", UiTheme.TextMuted, false),
+                        new("Tab", UiTheme.TextPrimary, true),
+                        new(" 退出同步  ·  ", UiTheme.TextSecondary, false),
+                        new("R", UiTheme.AmberText, true),
+                        new(" 清锁  ·  ", UiTheme.TextSecondary, false),
+                        new("F12", UiTheme.TextPrimary, true),
+                        new(" 松鼠标", UiTheme.TextSecondary, false)
+                    ];
                     break;
             }
         }
@@ -146,7 +206,8 @@ public sealed class HudOverlayForm : Form
         g.DrawPath(borderPen, path);
 
         using var mainFont = new Font(UiTheme.FontFamilyName, 9.6f, FontStyle.Bold);
-        using var subFont = new Font(UiTheme.FontFamilyName, 8.2f, FontStyle.Regular);
+        using var subFont = new Font(UiTheme.FontFamilyName, 8.3f, FontStyle.Regular);
+        using var subBoldFont = new Font(UiTheme.FontFamilyName, 8.3f, FontStyle.Bold);
         using var badgeFont = new Font(UiTheme.FontFamilyName, 8.2f, FontStyle.Bold);
         using var sfNear = new StringFormat
         {
@@ -159,6 +220,7 @@ public sealed class HudOverlayForm : Form
         float row1H = _showKeyHints ? 40f * s : Height;
         float padX = 14f * s;
 
+        // 左侧模式状态胶囊
         var mainSize = g.MeasureString(mainText, mainFont);
         float pillW = mainSize.Width + 24f * s;
         float pillH = 24f * s;
@@ -174,7 +236,7 @@ public sealed class HudOverlayForm : Form
         using var mainBrush = new SolidBrush(accent);
         g.DrawString(mainText, mainFont, mainBrush, new RectangleF(pillRect.X + 19f * s, pillRect.Y, pillW - 22f * s, pillH), sfNear);
 
-        float nextX = pillRect.Right + 10f * s;
+        float nextX = pillRect.Right + 12f * s;
         float availW = Math.Max(40f * s, Width - nextX - padX);
 
         var lockTags = new List<string>(2);
@@ -199,20 +261,167 @@ public sealed class HudOverlayForm : Form
         }
         else
         {
-            using var subBrush = new SolidBrush(UiTheme.TextSecondary);
-            g.DrawString(subText, subFont, subBrush, new RectangleF(nextX, 0, availW, row1H), sfNear);
+            DrawRichSegments(g, subSegments, nextX, row1H, availW, subFont, subBoldFont);
         }
 
+        // 第二行：成对彩色按键速查胶囊条
         if (_showKeyHints)
         {
             using var sepPen = new Pen(UiTheme.Divider, 1f);
             g.DrawLine(sepPen, padX, row1H, Width - padX, row1H);
 
-            using var hintFont = new Font(UiTheme.FontFamilyName, 7.9f, FontStyle.Regular);
-            using var hintBrush = new SolidBrush(UiTheme.TextSecondary);
-            using var sfCenter = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap };
-            const string hintLine = "A跳 空格 · X冲 Shift · B蹲砸/取消 Ctrl/Q · Y互动 E · RB抓钩 F · LB G · RT主 左键 · LT瞄 右键 · R3 中键";
-            g.DrawString(hintLine, hintFont, hintBrush, new RectangleF(padX, row1H, Width - padX * 2f, Height - row1H - 2f * s), sfCenter);
+            DrawKeyHintStrip(g, new RectangleF(padX, row1H + 1f * s, Width - padX * 2f, Height - row1H - 3f * s), s);
+        }
+    }
+
+    private static RichSegment[] BuildActiveSubSegments() =>
+    [
+        new("Tab", UiTheme.CodyBlue, true),
+        new(" 切人  ·  ", UiTheme.TextSecondary, false),
+        new("C", UiTheme.AmberText, true),
+        new(" 锁键切人  ·  ", UiTheme.TextSecondary, false),
+        new("~", UiTheme.SyncPurple, true),
+        new(" 双人同步  ·  按住 ", UiTheme.TextSecondary, false),
+        new("Alt", UiTheme.TextPrimary, true),
+        new(" 松鼠标", UiTheme.TextSecondary, false)
+    ];
+
+    private static void DrawRichSegments(Graphics g, RichSegment[] segments, float startX, float rowH, float maxW, Font regularFont, Font boldFont)
+    {
+        using var sf = new StringFormat(StringFormat.GenericTypographic)
+        {
+            Alignment = StringAlignment.Near,
+            LineAlignment = StringAlignment.Center,
+            FormatFlags = StringFormatFlags.NoWrap | StringFormatFlags.MeasureTrailingSpaces
+        };
+
+        float curX = startX;
+        float rightLimit = startX + maxW;
+        foreach (var seg in segments)
+        {
+            var font = seg.Bold ? boldFont : regularFont;
+            float w = g.MeasureString(seg.Text, font, 1000, sf).Width;
+            if (curX >= rightLimit) break;
+
+            using var brush = new SolidBrush(seg.Color);
+            g.DrawString(seg.Text, font, brush, new RectangleF(curX, 0, Math.Max(1f, rightLimit - curX), rowH), sf);
+            curX += w + (seg.Bold ? 1.5f : 0f);
+        }
+    }
+
+    private static void DrawKeyHintStrip(Graphics g, RectangleF area, float s)
+    {
+        using var padFont = new Font(UiTheme.FontFamilyName, 7.6f, FontStyle.Bold);
+        using var keyFont = new Font(UiTheme.FontFamilyName, 8.2f, FontStyle.Bold);
+        using var sfCenter = new StringFormat(StringFormat.GenericTypographic)
+        {
+            Alignment = StringAlignment.Center,
+            LineAlignment = StringAlignment.Center,
+            FormatFlags = StringFormatFlags.NoWrap | StringFormatFlags.NoClip
+        };
+
+        float chipH = 24f * s;
+        float badgeH = 18f * s;
+        float chipPadLeft = 4f * s;
+        float chipPadRight = 8f * s;
+        float innerGap = 6f * s;
+        float itemGap = 7f * s;
+        float groupDividerExtra = 12f * s;
+
+        // 1. 预测量每一对微胶囊的精确宽度（使用与绘制完全一致的 GenericTypographic + 充裕留白，绝不截字）
+        var chipWidths = new float[KeyHintPairs.Length];
+        var badgeWidths = new float[KeyHintPairs.Length];
+        var keyWidths = new float[KeyHintPairs.Length];
+        float totalW = 0f;
+
+        for (int i = 0; i < KeyHintPairs.Length; i++)
+        {
+            var pair = KeyHintPairs[i];
+            float padTextW = g.MeasureString(pair.PadLabel, padFont, 200, sfCenter).Width;
+            float padW = pair.IsCircle
+                ? badgeH
+                : Math.Max(24f * s, padTextW + 10f * s);
+            float keyW = g.MeasureString(pair.KeyLabel, keyFont, 200, sfCenter).Width + 4f * s;
+
+            badgeWidths[i] = padW;
+            keyWidths[i] = keyW;
+            chipWidths[i] = chipPadLeft + padW + innerGap + keyW + chipPadRight;
+
+            if (i > 0)
+                totalW += itemGap + (pair.GroupBreakBefore ? groupDividerExtra : 0f);
+            totalW += chipWidths[i];
+        }
+
+        // 若极窄 DPI 下超出宽度，微缩间距保底
+        if (totalW > area.Width && KeyHintPairs.Length > 1)
+        {
+            float overflow = totalW - area.Width;
+            float shrink = overflow / (KeyHintPairs.Length - 1);
+            itemGap = Math.Max(3f * s, itemGap - shrink);
+            totalW = Math.Min(totalW, area.Width);
+        }
+
+        float curX = area.X + Math.Max(0f, (area.Width - totalW) / 2f);
+        float chipY = area.Y + (area.Height - chipH) / 2f;
+
+        using var sepPen = new Pen(UiTheme.BorderSubtle, 1f);
+
+        for (int i = 0; i < KeyHintPairs.Length; i++)
+        {
+            var pair = KeyHintPairs[i];
+
+            if (i > 0)
+            {
+                if (pair.GroupBreakBefore)
+                {
+                    float divX = curX + (itemGap + groupDividerExtra) / 2f;
+                    g.DrawLine(sepPen, divX, chipY + 4f * s, divX, chipY + chipH - 4f * s);
+                    curX += itemGap + groupDividerExtra;
+                }
+                else
+                {
+                    curX += itemGap;
+                }
+            }
+
+            float cw = chipWidths[i];
+            float bw = badgeWidths[i];
+            float kw = keyWidths[i];
+
+            // 成对微胶囊底壳：用极柔和的主题色微染边界把“手柄标 + 键盘键”视觉绑定成一对
+            var chipRect = new RectangleF(curX, chipY, cw, chipH);
+            using var chipPath = UiTheme.CreateRoundedRect(chipRect, 7f * s);
+            using var chipBg = new SolidBrush(UiTheme.Blend(Color.FromArgb(23, 28, 40), pair.PadColor, 0.08f));
+            g.FillPath(chipBg, chipPath);
+            using var chipBorder = new Pen(UiTheme.WithAlpha(pair.PadColor, 95), 1f);
+            g.DrawPath(chipBorder, chipPath);
+
+            // 左侧：Xbox 彩色手柄徽章（ABXY 实心圆钮 / 肩键扳机彩色圆角标）
+            float badgeY = chipY + (chipH - badgeH) / 2f;
+            var badgeRect = new RectangleF(curX + chipPadLeft, badgeY, bw, badgeH);
+
+            if (pair.IsCircle)
+            {
+                using var padBg = new SolidBrush(pair.PadColor);
+                g.FillEllipse(padBg, badgeRect);
+            }
+            else
+            {
+                using var badgePath = UiTheme.CreateRoundedRect(badgeRect, 5f * s);
+                using var padBg = new SolidBrush(pair.PadColor);
+                g.FillPath(padBg, badgePath);
+            }
+
+            using var padTextBrush = new SolidBrush(pair.DarkTextOnPad ? Color.FromArgb(12, 16, 24) : Color.White);
+            g.DrawString(pair.PadLabel, padFont, padTextBrush, badgeRect, sfCenter);
+
+            // 右侧：高对比度加粗对应键盘/鼠标键名（亮白微染对应主题色，醒目不刺眼）
+            float keyX = badgeRect.Right + innerGap;
+            var keyRect = new RectangleF(keyX, chipY, kw, chipH);
+            using var keyBrush = new SolidBrush(UiTheme.Blend(Color.White, pair.PadColor, 0.16f));
+            g.DrawString(pair.KeyLabel, keyFont, keyBrush, keyRect, sfCenter);
+
+            curX += cw;
         }
     }
 }
