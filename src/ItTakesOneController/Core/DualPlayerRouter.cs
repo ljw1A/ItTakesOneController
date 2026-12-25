@@ -6,6 +6,7 @@ namespace ItTakesOneController.Core;
 /// <summary>
 /// 单人双柄核心状态路由引擎：
 /// - 瞬切模式（P1 ↔ P2）
+/// - 3D 坐标闭环贴身跟随（只读内存实时追踪）
 /// - 锁键并切人（Hold Lock + Switch）
 /// - 双人同步模式（Sync Both）
 /// - 副手方向键/小键盘独立微操（永远作用于非当前激活角色）
@@ -13,9 +14,27 @@ namespace ItTakesOneController.Core;
 /// </summary>
 public sealed class DualPlayerRouter : IDisposable
 {
+    private sealed class NullGameWorldTracker : IGameWorldTracker
+    {
+        public static readonly NullGameWorldTracker Instance = new();
+        public WorldTrackingSnapshot LatestSnapshot { get; } =
+            WorldTrackingSnapshot.Unavailable(TrackingStatus.GameNotFound, "等待运行《双人成行》");
+        public void SetHighFrequency(bool highFrequency) { }
+        public bool TrySummonSlotToOther(PlayerSlot followerSlot, PlayerSlot leaderSlot, out string message)
+        {
+            message = "当前未连接游戏进程。";
+            return false;
+        }
+        public void Start() { }
+        public void Stop() { }
+        public void Dispose() { }
+    }
+
     private readonly object _stateLock = new();
     private readonly IVirtualGamepadSink _sink;
+    private readonly IGameWorldTracker _worldTracker;
     private readonly MouseToStickConverter _mouseConverter = new();
+    private readonly ClosedLoopFollowController _followController = new();
 
     private AppSettings _settings;
     private ControlMode _mode = ControlMode.SinglePlayer1;
@@ -23,6 +42,7 @@ public sealed class DualPlayerRouter : IDisposable
 
     private bool _isCapturing;
     private bool _isGameWindowFocused;
+    private bool _isFollowEnabled;
 
     // 物理按下的主手键与方向
     private GamepadButtons _physicalPrimaryButtons;
@@ -51,6 +71,8 @@ public sealed class DualPlayerRouter : IDisposable
     // 最近一帧输出快照（用于 UI 展示）
     private GamepadState _lastP1 = GamepadState.Neutral;
     private GamepadState _lastP2 = GamepadState.Neutral;
+    private bool _lastFollowerMoving;
+    private bool _lastFollowBlocked;
 
     private CancellationTokenSource? _loopCts;
     private Thread? _pumpThread;
@@ -58,9 +80,10 @@ public sealed class DualPlayerRouter : IDisposable
 
     public event Action<string>? StatusNotification;
 
-    public DualPlayerRouter(IVirtualGamepadSink sink, AppSettings settings)
+    public DualPlayerRouter(IVirtualGamepadSink sink, AppSettings settings, IGameWorldTracker? worldTracker = null)
     {
         _sink = sink;
+        _worldTracker = worldTracker ?? NullGameWorldTracker.Instance;
         _settings = settings.Clone();
         _isCapturing = !_settings.StartInMenuFreeMode;
     }
@@ -86,10 +109,16 @@ public sealed class DualPlayerRouter : IDisposable
         get { lock (_stateLock) return _isGameWindowFocused; }
     }
 
+    public bool IsFollowEnabled
+    {
+        get { lock (_stateLock) return _isFollowEnabled; }
+    }
+
     public void StartLoop()
     {
         if (_pumpThread is not null) return;
 
+        _worldTracker.Start();
         _loopCts = new CancellationTokenSource();
         var token = _loopCts.Token;
         _pumpThread = new Thread(() => PumpLoop(token))
@@ -109,6 +138,7 @@ public sealed class DualPlayerRouter : IDisposable
         _loopCts.Dispose();
         _loopCts = null;
         _pumpThread = null;
+        _worldTracker.Stop();
         _sink.ResetAllToNeutral();
     }
 
@@ -121,6 +151,7 @@ public sealed class DualPlayerRouter : IDisposable
             if (!focused)
             {
                 ClearLiveInputsNoLock();
+                _followController.Reset(); _lastFollowerMoving = false;
             }
         }
     }
@@ -137,6 +168,7 @@ public sealed class DualPlayerRouter : IDisposable
             if (!_isCapturing)
             {
                 ClearLiveInputsNoLock();
+                _followController.Reset(); _lastFollowerMoving = false;
                 _sink.ResetAllToNeutral();
                 _lastP1 = GamepadState.Neutral;
                 _lastP2 = GamepadState.Neutral;
@@ -162,6 +194,7 @@ public sealed class DualPlayerRouter : IDisposable
                 if (!enabled)
                 {
                     ClearLiveInputsNoLock();
+                    _followController.Reset(); _lastFollowerMoving = false;
                     _sink.ResetAllToNeutral();
                     _lastP1 = GamepadState.Neutral;
                     _lastP2 = GamepadState.Neutral;
@@ -202,6 +235,7 @@ public sealed class DualPlayerRouter : IDisposable
             newMode = _mode;
             _suppressedPrimaryButtons |= _physicalPrimaryButtons;
             _suppressedPrimaryMove |= _physicalPrimaryMove;
+            _followController.Reset(); _lastFollowerMoving = false;
             ResetMouseAccumNoLock();
         }
 
@@ -222,6 +256,7 @@ public sealed class DualPlayerRouter : IDisposable
             _mode = slot == PlayerSlot.Player1 ? ControlMode.SinglePlayer1 : ControlMode.SinglePlayer2;
             _suppressedPrimaryButtons |= _physicalPrimaryButtons;
             _suppressedPrimaryMove |= _physicalPrimaryMove;
+            _followController.Reset(); _lastFollowerMoving = false;
             ResetMouseAccumNoLock();
         }
 
@@ -267,6 +302,7 @@ public sealed class DualPlayerRouter : IDisposable
                 _lastSinglePlayer = (PlayerSlot)nextIdx;
                 _suppressedPrimaryButtons |= _physicalPrimaryButtons;
                 _suppressedPrimaryMove |= _physicalPrimaryMove;
+                _followController.Reset(); _lastFollowerMoving = false;
                 ResetMouseAccumNoLock();
 
                 var lockSnap = new PlayerLockSnapshot(_lockedButtons[currentIdx], _lockedMove[currentIdx]);
@@ -288,6 +324,7 @@ public sealed class DualPlayerRouter : IDisposable
             {
                 _mode = nextIdx == 0 ? ControlMode.SinglePlayer1 : ControlMode.SinglePlayer2;
                 _lastSinglePlayer = (PlayerSlot)nextIdx;
+                _followController.Reset(); _lastFollowerMoving = false;
                 ResetMouseAccumNoLock();
                 notice = $"无按住键，已直接切换至 {(nextIdx == 0 ? "P1 科迪" : "P2 小梅")}";
                 cue = nextIdx == 0 ? AudioFeedback.Cue.SwitchToP1 : AudioFeedback.Cue.SwitchToP2;
@@ -317,6 +354,7 @@ public sealed class DualPlayerRouter : IDisposable
                 nowSync = true;
             }
 
+            _followController.Reset(); _lastFollowerMoving = false;
             ResetMouseAccumNoLock();
         }
 
@@ -324,6 +362,94 @@ public sealed class DualPlayerRouter : IDisposable
         StatusNotification?.Invoke(nowSync
             ? "已开启【双人同步模式】：键鼠同时操控 P1 + P2"
             : $"已退出同步，恢复单控：{(_lastSinglePlayer == PlayerSlot.Player1 ? "P1 科迪" : "P2 小梅")}");
+    }
+
+    /// <summary>切换 3D 闭环贴身跟随模式（F2：只读坐标实时紧跟当前操控角色）</summary>
+    public bool ToggleFollowMode()
+    {
+        bool nowEnabled;
+        double targetDist;
+        bool soundEnabled;
+        string followerName;
+        var worldSnap = _worldTracker.LatestSnapshot;
+
+        lock (_stateLock)
+        {
+            soundEnabled = _settings.EnableSoundFeedback;
+            targetDist = _settings.FollowDistanceMeters;
+            _isFollowEnabled = !_isFollowEnabled;
+            nowEnabled = _isFollowEnabled;
+            _lastFollowerMoving = false;
+
+            if (nowEnabled && _mode == ControlMode.SyncBoth)
+            {
+                _mode = _lastSinglePlayer == PlayerSlot.Player1 ? ControlMode.SinglePlayer1 : ControlMode.SinglePlayer2;
+            }
+
+            var followerSlot = _mode == ControlMode.SinglePlayer1 ? PlayerSlot.Player2 : PlayerSlot.Player1;
+            _followController.OnFollowToggled(nowEnabled, worldSnap, followerSlot);
+            followerName = followerSlot == PlayerSlot.Player2 ? "P2 小梅" : "P1 科迪";
+        }
+
+        _worldTracker.SetHighFrequency(nowEnabled && _isCapturing);
+        AudioFeedback.Play(nowEnabled ? AudioFeedback.Cue.ToggleFollowOn : AudioFeedback.Cue.ToggleFollowOff, soundEnabled);
+
+        if (nowEnabled)
+        {
+            StatusNotification?.Invoke(worldSnap.Status == TrackingStatus.Ready
+                ? $"已开启【3D 贴身跟随】：{followerName} 将紧随你保持 {targetDist:F1}m（当前 {worldSnap.DistanceMeters:F1}m · F2 关闭）"
+                : $"已开启【3D 贴身跟随】（目标 {targetDist:F1}m · {worldSnap.StatusText}）");
+        }
+        else
+        {
+            StatusNotification?.Invoke("已关闭 3D 贴身跟随");
+        }
+
+        return nowEnabled;
+    }
+
+    /// <summary>可选热键 F3：将另一名角色安全拉回当前操控角色同平台身旁（默认关闭以保持纯只读）</summary>
+    public bool SummonFollowerToLeader(out string message)
+    {
+        bool enabled;
+        bool soundEnabled;
+        PlayerSlot leaderSlot;
+        PlayerSlot followerSlot;
+
+        lock (_stateLock)
+        {
+            enabled = _settings.EnableSummonTeammate;
+            soundEnabled = _settings.EnableSoundFeedback;
+            leaderSlot = _mode switch
+            {
+                ControlMode.SinglePlayer1 => PlayerSlot.Player1,
+                ControlMode.SinglePlayer2 => PlayerSlot.Player2,
+                _ => _lastSinglePlayer
+            };
+            followerSlot = leaderSlot == PlayerSlot.Player1 ? PlayerSlot.Player2 : PlayerSlot.Player1;
+        }
+
+        if (!enabled)
+        {
+            message = "F3 一键拉队友未开启：请在「手感设置」打开该开关（默认关闭以保持纯只读）";
+            StatusNotification?.Invoke(message);
+            return false;
+        }
+
+        bool ok = _worldTracker.TrySummonSlotToOther(followerSlot, leaderSlot, out message);
+        if (ok)
+        {
+            lock (_stateLock)
+            {
+                _followController.Reset();
+                _lastFollowerMoving = false;
+                _lastFollowBlocked = false;
+            }
+            AudioFeedback.Play(AudioFeedback.Cue.ToggleFollowOn, soundEnabled);
+        }
+
+        StatusNotification?.Invoke(message);
+        return ok;
     }
 
     /// <summary>一键释放所有角色已锁定的按键与移动方向</summary>
@@ -345,6 +471,7 @@ public sealed class DualPlayerRouter : IDisposable
             _unlockOnReleaseButtons[1] = GamepadButtons.None;
             _unlockOnReleaseMove[0] = MoveDirections.None;
             _unlockOnReleaseMove[1] = MoveDirections.None;
+            _followController.Reset(); _lastFollowerMoving = false;
         }
 
         if (hadAny)
@@ -427,15 +554,25 @@ public sealed class DualPlayerRouter : IDisposable
     {
         int dx = Interlocked.Exchange(ref _accumMouseDx, 0);
         int dy = Interlocked.Exchange(ref _accumMouseDy, 0);
+        var worldSnap = _worldTracker.LatestSnapshot;
 
         GamepadState p1;
         GamepadState p2;
+        bool needHighFreq;
+        bool becameBlocked = false;
+        bool summonEnabledSnap = false;
 
         lock (_stateLock)
         {
+            needHighFreq = _isCapturing && _isFollowEnabled && _mode != ControlMode.SyncBoth;
+            summonEnabledSnap = _settings.EnableSummonTeammate;
             if (!_isCapturing)
             {
                 _mouseConverter.Reset();
+                _followController.Reset();
+                _lastFollowerMoving = false;
+                _lastFollowBlocked = false;
+                _worldTracker.SetHighFrequency(false);
                 return;
             }
 
@@ -448,25 +585,89 @@ public sealed class DualPlayerRouter : IDisposable
 
             var (rx, ry) = _mouseConverter.Update(dx, dy, dtSeconds, _settings, isAiming);
 
-            p1 = BuildPlayerStateNoLock(PlayerSlot.Player1, activePrimaryBtns, activePrimaryMove, rx, ry);
-            p2 = BuildPlayerStateNoLock(PlayerSlot.Player2, activePrimaryBtns, activePrimaryMove, rx, ry);
+            bool followActive = _isFollowEnabled && _mode != ControlMode.SyncBoth;
+            var leaderSlot = _mode == ControlMode.SinglePlayer1 ? PlayerSlot.Player1 : PlayerSlot.Player2;
+            var followerSlot = leaderSlot == PlayerSlot.Player1 ? PlayerSlot.Player2 : PlayerSlot.Player1;
+            int followerIdx = (int)followerSlot;
+            bool followerHasLock = _lockedButtons[followerIdx] != GamepadButtons.None
+                                || _lockedMove[followerIdx] != MoveDirections.None;
+
+            // 只要处于单控接管态，就在后台持续提炼领跑者的离散物理步骤（起跳点→落脚点）
+            if (_mode != ControlMode.SyncBoth)
+            {
+                var (leaderLxRaw, leaderLyRaw) = MoveToLeftStick(activePrimaryMove);
+                _followController.RecordLeaderDemo(
+                    dtSeconds,
+                    worldSnap,
+                    leaderSlot,
+                    leaderLxRaw / 32767.0,
+                    leaderLyRaw / 32767.0,
+                    activePrimaryBtns);
+            }
+
+            ClosedLoopFollowController.FollowOutput followOut;
+            if (followActive && !followerHasLock)
+            {
+                followOut = _followController.Step(
+                    dtSeconds,
+                    worldSnap,
+                    leaderSlot,
+                    followerSlot,
+                    _settings.FollowDistanceMeters,
+                    _settings.FollowAutoJump,
+                    _settings.FollowCameraRotation);
+            }
+            else
+            {
+                if (_mode == ControlMode.SyncBoth)
+                    _followController.Reset();
+                else
+                    _followController.OnFollowToggled(false);
+                followOut = ClosedLoopFollowController.FollowOutput.Neutral;
+            }
+
+            if (followOut.IsBlocked && !_lastFollowBlocked)
+                becameBlocked = true;
+
+            _lastFollowerMoving = followOut.IsMoving;
+            _lastFollowBlocked = followOut.IsBlocked;
+
+            p1 = BuildPlayerStateNoLock(PlayerSlot.Player1, activePrimaryBtns, activePrimaryMove, rx, ry, followActive, followOut);
+            p2 = BuildPlayerStateNoLock(PlayerSlot.Player2, activePrimaryBtns, activePrimaryMove, rx, ry, followActive, followOut);
 
             _lastP1 = p1;
             _lastP2 = p2;
         }
 
+        _worldTracker.SetHighFrequency(needHighFreq);
         _sink.SubmitState(PlayerSlot.Player1, p1);
         _sink.SubmitState(PlayerSlot.Player2, p2);
+
+        if (becameBlocked)
+        {
+            StatusNotification?.Invoke(summonEnabledSnap
+                ? "此处地形较复杂，跟随已暂停重试：按 F3 可一键拉队友到身旁，或按 Tab 切人手动过"
+                : "此处地形较复杂，跟随已暂停重试：可按 Tab 手动过，或在设置开启「F3 一键拉队友」");
+        }
     }
 
     public RouterTelemetrySnapshot GetTelemetrySnapshot()
     {
+        var worldSnap = _worldTracker.LatestSnapshot;
         lock (_stateLock)
         {
             return new RouterTelemetrySnapshot(
                 _isCapturing,
                 _isGameWindowFocused,
                 _mode,
+                _isFollowEnabled,
+                _settings.FollowDistanceMeters,
+                worldSnap.Status,
+                worldSnap.StatusText,
+                worldSnap.DistanceMeters,
+                _lastFollowerMoving,
+                _lastFollowBlocked,
+                _settings.EnableSummonTeammate,
                 _lastP1,
                 _lastP2,
                 new PlayerLockSnapshot(_lockedButtons[0], _lockedMove[0]),
@@ -479,7 +680,9 @@ public sealed class DualPlayerRouter : IDisposable
         GamepadButtons activePrimaryBtns,
         MoveDirections activePrimaryMove,
         short rightStickX,
-        short rightStickY)
+        short rightStickY,
+        bool followActive,
+        ClosedLoopFollowController.FollowOutput followOut)
     {
         int idx = (int)slot;
         bool isPrimaryTarget = _mode == ControlMode.SyncBoth
@@ -490,13 +693,38 @@ public sealed class DualPlayerRouter : IDisposable
             && _mode != ControlMode.SyncBoth
             && !isPrimaryTarget;
 
+        bool slotHasLock = _lockedButtons[idx] != GamepadButtons.None || _lockedMove[idx] != MoveDirections.None;
+        bool isFollowerTarget = followActive && !isPrimaryTarget && !slotHasLock;
+
         GamepadButtons btns = _lockedButtons[idx];
         MoveDirections move = _lockedMove[idx];
+        short lx = 0;
+        short ly = 0;
+        short rx = 0;
+        short ry = 0;
+        bool useAnalogFollowStick = false;
 
         if (isPrimaryTarget)
         {
             btns |= activePrimaryBtns;
             move |= activePrimaryMove;
+            rx = rightStickX;
+            ry = rightStickY;
+        }
+        else if (isFollowerTarget)
+        {
+            // 副手方向键正在手动纠偏时，优先采用副手方向，避免与闭环跟随向量抵消
+            bool secondarySteering = isSecondaryTarget && _secondaryMove != MoveDirections.None;
+            if (!secondarySteering)
+            {
+                lx = followOut.LeftThumbX;
+                ly = followOut.LeftThumbY;
+                useAnalogFollowStick = true;
+            }
+
+            btns |= followOut.Buttons;
+            rx = followOut.RightThumbX;
+            ry = followOut.RightThumbY;
         }
 
         if (isSecondaryTarget)
@@ -505,9 +733,11 @@ public sealed class DualPlayerRouter : IDisposable
             move |= _secondaryMove;
         }
 
-        var (lx, ly) = MoveToLeftStick(move);
-        short rx = isPrimaryTarget ? rightStickX : (short)0;
-        short ry = isPrimaryTarget ? rightStickY : (short)0;
+        if (!useAnalogFollowStick)
+        {
+            (lx, ly) = MoveToLeftStick(move);
+        }
+
         byte lt = btns.HasFlag(GamepadButtons.LeftTrigger) ? (byte)255 : (byte)0;
         byte rt = btns.HasFlag(GamepadButtons.RightTrigger) ? (byte)255 : (byte)0;
 

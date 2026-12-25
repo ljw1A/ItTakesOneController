@@ -356,6 +356,26 @@ public sealed class GlobalInputInterceptor : IDisposable
             return (IntPtr)1;
         }
 
+        if (key == ScanKey.F2 || vk == 0x71)
+        {
+            if (HandleOneShotHotkey(0x71, isDown))
+            {
+                bool on = _router.ToggleFollowMode();
+                _lastDiagnostic = $"[{_cachedFgProcessName}] F2 角色跟随：{(on ? "已开启" : "已关闭")}";
+            }
+            return (IntPtr)1;
+        }
+
+        if (key == ScanKey.F3 || vk == 0x72)
+        {
+            if (HandleOneShotHotkey(0x72, isDown))
+            {
+                var ok = _router.SummonFollowerToLeader(out var summonMsg);
+                _lastDiagnostic = $"[{_cachedFgProcessName}] F3 {(ok ? "拉队友成功" : "提示")}：{summonMsg}";
+            }
+            return (IntPtr)1;
+        }
+
         // 主手移动 (WASD，ScanCode + VKCode 双保险)
         if (TryMapPrimaryMove(key, vk, out var primaryDir, out var moveName))
         {

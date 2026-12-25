@@ -9,8 +9,11 @@ namespace ItTakesOneController.UI;
 /// </summary>
 public sealed class MainForm : Form
 {
+    private static readonly Color FollowCyan = Color.FromArgb(6, 182, 212);
+
     private readonly AppSettings _settings;
     private readonly ViGEmGamepadManager _gamepadManager = new();
+    private readonly GameMemoryReader _worldTracker;
     private readonly DualPlayerRouter _router;
     private readonly GlobalInputInterceptor _interceptor;
     private readonly HudOverlayForm _hudForm = new();
@@ -29,6 +32,7 @@ public sealed class MainForm : Form
 
     // 页 1：双柄监控
     private ModernButton _btnSwitchPlayer = null!;
+    private ModernButton _btnFollowMode = null!;
     private ModernButton _btnSyncMode = null!;
     private ModernButton _btnClearLocks = null!;
     private StickPreviewControl _p1Preview = null!;
@@ -40,7 +44,9 @@ public sealed class MainForm : Form
     private ModernSliderRow _sldAimMult = null!;
     private ModernSliderRow _sldDeadzone = null!;
     private ModernSliderRow _sldSmooth = null!;
+    private ModernSliderRow _sldFollowDist = null!;
     private ModernToggleRow _tglInvertY = null!;
+    private ModernToggleRow _tglFollowAutoJump = null!;
 
     private ModernToggleRow _tglOnlyTargetGame = null!;
     private ModernTextBox _txtTargetProcess = null!;
@@ -51,6 +57,8 @@ public sealed class MainForm : Form
     private ModernToggleRow _tglSound = null!;
     private ModernToggleRow _tglSecondary = null!;
     private ModernToggleRow _tglSideButtons = null!;
+    private ModernToggleRow _tglFollowCamera = null!;
+    private ModernToggleRow _tglSummonTeammate = null!;
 
     // 底部状态栏
     private Label _lblLastNotice = null!;
@@ -61,7 +69,8 @@ public sealed class MainForm : Form
     {
         AutoScaleMode = AutoScaleMode.None;
         _settings = AppSettings.Load();
-        _router = new DualPlayerRouter(_gamepadManager, _settings);
+        _worldTracker = new GameMemoryReader(_gamepadManager.GetXInputUserIndex);
+        _router = new DualPlayerRouter(_gamepadManager, _settings, _worldTracker);
         _interceptor = new GlobalInputInterceptor(_router);
 
         InitializeLayout();
@@ -91,6 +100,7 @@ public sealed class MainForm : Form
         try { _hudForm.Close(); } catch { }
         try { _interceptor.Dispose(); } catch { }
         try { _router.Dispose(); } catch { }
+        try { _worldTracker.Dispose(); } catch { }
         try { _gamepadManager.Dispose(); } catch { }
         base.OnFormClosing(e);
     }
@@ -396,7 +406,7 @@ public sealed class MainForm : Form
             RowCount = 3
         };
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, S(52))); // 3 个核心模式按钮
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, S(52))); // 4 个核心模式按钮
         grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));    // 双虚拟手柄大卡片
         grid.RowStyles.Add(new RowStyle(SizeType.Absolute, S(52))); // 简洁提示 + 跳转键位
         page.Controls.Add(grid);
@@ -405,48 +415,70 @@ public sealed class MainForm : Form
         {
             Dock = DockStyle.Fill,
             BackColor = UiTheme.CanvasBg,
-            ColumnCount = 3,
+            ColumnCount = 4,
             RowCount = 1,
             Margin = new Padding(0, 0, 0, S(8))
         };
-        for (int i = 0; i < 3; i++)
-            actionGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / 3f));
+        for (int i = 0; i < 4; i++)
+            actionGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25));
         actionGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
         _btnSwitchPlayer = new ModernButton
         {
             Dock = DockStyle.Fill,
-            Text = "切到 P2 小梅",
+            Text = "切到 P2",
             HotkeyHint = "Tab",
+            ShowLeadingDot = false,
+            UseElevatedSurface = true,
             AccentColor = UiTheme.MayOrange,
-            Margin = new Padding(0, 0, S(7), 0)
+            Margin = new Padding(0, 0, S(6), 0)
         };
         _btnSwitchPlayer.Click += (_, _) => _router.SwitchPlayer();
+        _toolTip.SetToolTip(_btnSwitchPlayer, "瞬切角色（P1 科迪 ↔ P2 小梅）；开启跟随时同步互换领跑者");
+
+        _btnFollowMode = new ModernButton
+        {
+            Dock = DockStyle.Fill,
+            Text = "贴身跟随",
+            HotkeyHint = "F2",
+            ShowLeadingDot = false,
+            UseElevatedSurface = true,
+            AccentColor = FollowCyan,
+            Margin = new Padding(S(4), 0, S(4), 0)
+        };
+        _btnFollowMode.Click += (_, _) => _router.ToggleFollowMode();
+        _toolTip.SetToolTip(_btnFollowMode, "只读 3D 坐标闭环 + 领跑动作示教复现：平地贴身直追，遇跳墙/二段跳/抓钩/蹲滑自动学习并复刻你的通关操作");
 
         _btnSyncMode = new ModernButton
         {
             Dock = DockStyle.Fill,
             Text = "双人同步",
             HotkeyHint = "~",
+            ShowLeadingDot = false,
+            UseElevatedSurface = true,
             AccentColor = UiTheme.SyncPurple,
             Margin = new Padding(S(4), 0, S(4), 0)
         };
         _btnSyncMode.Click += (_, _) => _router.ToggleSyncMode();
+        _toolTip.SetToolTip(_btnSyncMode, "一套键鼠 0ms 同时操控 P1 与 P2（同步态长按 Q 可跳过剧情）");
 
         _btnClearLocks = new ModernButton
         {
             Dock = DockStyle.Fill,
             Text = "清空锁键",
             HotkeyHint = "R",
+            ShowLeadingDot = false,
+            UseElevatedSurface = true,
             AccentColor = UiTheme.AmberWarn,
-            Margin = new Padding(S(7), 0, 0, 0)
+            Margin = new Padding(S(6), 0, 0, 0)
         };
         _btnClearLocks.Click += (_, _) => _router.ClearAllLocks();
         _toolTip.SetToolTip(_btnClearLocks, "一键释放 P1 和 P2 全部已锁定的按键与移动方向");
 
         actionGrid.Controls.Add(_btnSwitchPlayer, 0, 0);
-        actionGrid.Controls.Add(_btnSyncMode, 1, 0);
-        actionGrid.Controls.Add(_btnClearLocks, 2, 0);
+        actionGrid.Controls.Add(_btnFollowMode, 1, 0);
+        actionGrid.Controls.Add(_btnSyncMode, 2, 0);
+        actionGrid.Controls.Add(_btnClearLocks, 3, 0);
         grid.Controls.Add(actionGrid, 0, 0);
 
         var padGrid = new TableLayoutPanel
@@ -494,7 +526,7 @@ public sealed class MainForm : Form
         _lblMonitorTip = new Label
         {
             Dock = DockStyle.Fill,
-            Text = "上手提示：先用自由鼠标进「选择角色」，按 F12 确认两人脚下均为手柄图标；按 C 可锁键并切人。",
+            Text = "提示：先进「选择角色」再按 F12 确认双柄图标；跑图按 F2 开启角色跟随，按 C 可锁键切人。",
             Font = new Font(UiTheme.FontFamilyName, 8.6f),
             ForeColor = UiTheme.TextSecondary,
             TextAlign = ContentAlignment.MiddleLeft,
@@ -566,12 +598,13 @@ public sealed class MainForm : Form
             Dock = DockStyle.Fill,
             BackColor = UiTheme.CardBg,
             ColumnCount = 1,
-            RowCount = 5
+            RowCount = 7
         };
         sensBody.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        for (int i = 0; i < 4; i++)
-            sensBody.RowStyles.Add(new RowStyle(SizeType.Percent, 25));
-        sensBody.RowStyles.Add(new RowStyle(SizeType.Absolute, S(48)));
+        for (int i = 0; i < 5; i++)
+            sensBody.RowStyles.Add(new RowStyle(SizeType.Percent, 20));
+        sensBody.RowStyles.Add(new RowStyle(SizeType.Absolute, S(38)));
+        sensBody.RowStyles.Add(new RowStyle(SizeType.Absolute, S(42)));
         sensCard.Controls.Add(sensBody);
         btnResetSens.BringToFront();
 
@@ -579,14 +612,20 @@ public sealed class MainForm : Form
         _sldAimMult = MakeSlider("瞄准倍率", "按住右键降敏", 20, 150, 65, v => $"{v / 100.0:F2}x");
         _sldDeadzone = MakeSlider("反死区补偿", "消除摇杆中心死区", 0, 35, 18, v => $"{v}%");
         _sldSmooth = MakeSlider("响应跟手度", "越高越跟手", 15, 90, 55, v => $"{v}%");
+        _sldFollowDist = MakeSlider("贴身跟随距离", "闭环停靠目标距离", 80, 300, 120, v => $"{v / 100.0:F2}m");
+        _sldFollowDist.AccentColor = FollowCyan;
 
         sensBody.Controls.Add(_sldSens, 0, 0);
         sensBody.Controls.Add(_sldAimMult, 0, 1);
         sensBody.Controls.Add(_sldDeadzone, 0, 2);
         sensBody.Controls.Add(_sldSmooth, 0, 3);
+        sensBody.Controls.Add(_sldFollowDist, 0, 4);
 
         _tglInvertY = MakeToggle("反转鼠标视角 Y 轴", "", topDivider: true);
-        sensBody.Controls.Add(_tglInvertY, 0, 4);
+        _tglFollowAutoJump = MakeToggle("跟随自动跳障碍", "遇台阶高差或卡墙自动跳跃");
+        _tglFollowAutoJump.OnColor = FollowCyan;
+        sensBody.Controls.Add(_tglInvertY, 0, 5);
+        sensBody.Controls.Add(_tglFollowAutoJump, 0, 6);
 
         var optCard = CreateSectionCard("运行与防误锁", UiTheme.MayOrange);
         optCard.Margin = new Padding(S(7), 0, 0, 0);
@@ -597,11 +636,11 @@ public sealed class MainForm : Form
             Dock = DockStyle.Fill,
             BackColor = UiTheme.CardBg,
             ColumnCount = 1,
-            RowCount = 8
+            RowCount = 10
         };
         optBody.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        for (int i = 0; i < 8; i++)
-            optBody.RowStyles.Add(new RowStyle(SizeType.Percent, 12.5f));
+        for (int i = 0; i < 10; i++)
+            optBody.RowStyles.Add(new RowStyle(SizeType.Percent, 10f));
         optCard.Controls.Add(optBody);
 
         _tglOnlyTargetGame = MakeToggle("仅接管游戏窗口", "切出桌面自动放行");
@@ -627,9 +666,14 @@ public sealed class MainForm : Form
         _tglAutoReleaseOnEsc = MakeToggle("Esc 自动松鼠标", "打开游戏暂停菜单时自动释放");
         _tglHud = MakeToggle("顶部 HUD 浮窗", "置顶穿透状态条 · F10 开关");
         _tglHudKeyHints = MakeToggle("HUD 键位速查条", "浮窗底部显示手柄↔键盘对照");
-        _tglSound = MakeToggle("切控轻提示音", "切人 / 锁键 / 同步反馈");
+        _tglSound = MakeToggle("切控轻提示音", "切人 / 跟随 / 锁键 / 同步反馈");
         _tglSecondary = MakeToggle("副手方向键微操", "方向键与小键盘控制另一名角色");
         _tglSideButtons = MakeToggle("鼠标侧键快捷切人", "侧键1瞬切 · 侧键2锁键切人");
+        _tglFollowCamera = MakeToggle("跟随自动转视角", "行进时平滑转动副视角朝向你");
+        _tglFollowCamera.OnColor = FollowCyan;
+        _tglSummonTeammate = MakeToggle("允许 F3 一键拉队友", "默认关闭只读 · 卡地形拉回身旁");
+        _tglSummonTeammate.OnColor = UiTheme.AmberWarn;
+        _toolTip.SetToolTip(_tglSummonTeammate, "默认关闭以保持绝对纯只读；开启后仅在按下 F3 瞬间临时写入队友坐标到你同平台身旁，绝不修改任何游戏文件");
 
         optBody.Controls.Add(_tglLockCursor, 0, 1);
         optBody.Controls.Add(_tglAutoReleaseOnEsc, 0, 2);
@@ -638,6 +682,8 @@ public sealed class MainForm : Form
         optBody.Controls.Add(_tglSound, 0, 5);
         optBody.Controls.Add(_tglSecondary, 0, 6);
         optBody.Controls.Add(_tglSideButtons, 0, 7);
+        optBody.Controls.Add(_tglFollowCamera, 0, 8);
+        optBody.Controls.Add(_tglSummonTeammate, 0, 9);
 
         return page;
     }
@@ -682,12 +728,12 @@ public sealed class MainForm : Form
         cardControl.Configure("核心切控热键", UiTheme.SyncPurple,
         [
             ("Tab / 侧键1", "瞬切角色 (P1 ↔ P2)"),
+            ("F2 / F3", "贴身跟随 / 一键拉队友"),
             ("C / 侧键2", "锁键并切人 (保持动作)"),
             ("~ (波浪键)", "开关双人同步 (P1+P2)"),
             ("R", "一键清空全部锁键"),
             ("F12", "自由鼠标 ↔ 双柄接管"),
-            ("按住 左Alt", "临时释放自由鼠标"),
-            ("Esc", "进菜单并自动松鼠标"),
+            ("左Alt / Esc", "临时松鼠 / 菜单自动松鼠"),
             ("F10", "显示 / 隐藏 HUD 浮窗")
         ]);
 
@@ -819,14 +865,16 @@ public sealed class MainForm : Form
             _sldAimMult.Value = (int)Math.Round(def.AimSensitivityMultiplier * 100);
             _sldDeadzone.Value = (int)Math.Round(def.AntiDeadzone * 100);
             _sldSmooth.Value = (int)Math.Round(def.MouseSmoothing * 100);
+            _sldFollowDist.Value = (int)Math.Round(def.FollowDistanceMeters * 100);
             _tglInvertY.Checked = def.InvertY;
+            _tglFollowAutoJump.Checked = def.FollowAutoJump;
         }
         finally
         {
             _loadingSettings = false;
         }
         OnSettingChanged();
-        _lblLastNotice.Text = "已恢复默认鼠标视角手感参数。";
+        _lblLastNotice.Text = "已恢复默认视角与贴身跟随参数。";
     }
 
     private void ApplySettingsToControls()
@@ -838,7 +886,9 @@ public sealed class MainForm : Form
             _sldAimMult.Value = Math.Clamp((int)Math.Round(_settings.AimSensitivityMultiplier * 100), _sldAimMult.Minimum, _sldAimMult.Maximum);
             _sldDeadzone.Value = Math.Clamp((int)Math.Round(_settings.AntiDeadzone * 100), _sldDeadzone.Minimum, _sldDeadzone.Maximum);
             _sldSmooth.Value = Math.Clamp((int)Math.Round(_settings.MouseSmoothing * 100), _sldSmooth.Minimum, _sldSmooth.Maximum);
+            _sldFollowDist.Value = Math.Clamp((int)Math.Round(_settings.FollowDistanceMeters * 100), _sldFollowDist.Minimum, _sldFollowDist.Maximum);
             _tglInvertY.Checked = _settings.InvertY;
+            _tglFollowAutoJump.Checked = _settings.FollowAutoJump;
 
             _tglOnlyTargetGame.Checked = _settings.OnlyTargetGameWindow;
             _txtTargetProcess.InputText = _settings.TargetProcessFilter;
@@ -849,6 +899,8 @@ public sealed class MainForm : Form
             _tglSound.Checked = _settings.EnableSoundFeedback;
             _tglSecondary.Checked = _settings.EnableSecondaryMicroControl;
             _tglSideButtons.Checked = _settings.SideButton1SwitchesPlayer;
+            _tglFollowCamera.Checked = _settings.FollowCameraRotation;
+            _tglSummonTeammate.Checked = _settings.EnableSummonTeammate;
         }
         finally
         {
@@ -864,7 +916,9 @@ public sealed class MainForm : Form
         _settings.AimSensitivityMultiplier = _sldAimMult.Value / 100.0;
         _settings.AntiDeadzone = _sldDeadzone.Value / 100.0;
         _settings.MouseSmoothing = _sldSmooth.Value / 100.0;
+        _settings.FollowDistanceMeters = _sldFollowDist.Value / 100.0;
         _settings.InvertY = _tglInvertY.Checked;
+        _settings.FollowAutoJump = _tglFollowAutoJump.Checked;
 
         _settings.OnlyTargetGameWindow = _tglOnlyTargetGame.Checked;
         _settings.TargetProcessFilter = _txtTargetProcess.InputText.Trim();
@@ -876,6 +930,8 @@ public sealed class MainForm : Form
         _settings.EnableSecondaryMicroControl = _tglSecondary.Checked;
         _settings.SideButton1SwitchesPlayer = _tglSideButtons.Checked;
         _settings.SideButton2LocksAndSwitches = _tglSideButtons.Checked;
+        _settings.FollowCameraRotation = _tglFollowCamera.Checked;
+        _settings.EnableSummonTeammate = _tglSummonTeammate.Checked;
 
         _router.Settings = _settings;
         _settings.Save();
@@ -936,15 +992,19 @@ public sealed class MainForm : Form
             {
                 case ControlMode.SinglePlayer1:
                     nextDotColor = UiTheme.CodyBlue;
-                    _lblModeTitle.Text = "P1 科迪";
+                    _lblModeTitle.Text = snap.IsFollowEnabled ? "P1 科迪 · 贴身跟随" : "P1 科迪";
                     _lblModeTitle.ForeColor = UiTheme.CodyBlue;
-                    _lblModeSub.Text = focusHint;
+                    _lblModeSub.Text = snap.IsFollowEnabled
+                        ? BuildFollowSubtitle("P2 小梅", snap)
+                        : focusHint;
                     break;
                 case ControlMode.SinglePlayer2:
                     nextDotColor = UiTheme.MayOrange;
-                    _lblModeTitle.Text = "P2 小梅";
+                    _lblModeTitle.Text = snap.IsFollowEnabled ? "P2 小梅 · 贴身跟随" : "P2 小梅";
                     _lblModeTitle.ForeColor = UiTheme.MayOrange;
-                    _lblModeSub.Text = focusHint;
+                    _lblModeSub.Text = snap.IsFollowEnabled
+                        ? BuildFollowSubtitle("P1 科迪", snap)
+                        : focusHint;
                     break;
                 default:
                     nextDotColor = UiTheme.SyncPurple;
@@ -961,19 +1021,38 @@ public sealed class MainForm : Form
             _modeDot.Invalidate();
         }
 
+        _lblMonitorTip.Text = snap.TrackingStatus switch
+        {
+            TrackingStatus.Ready when snap.IsFollowEnabled && snap.IsFollowBlocked =>
+                snap.SummonEnabled
+                    ? "此处地形卡阻，跟随已暂停重试 · 按 F3 一键拉队友到身旁，或按 Tab 手动过。"
+                    : "此处地形卡阻，跟随已暂停重试 · 按 Tab 手动过，或在「手感设置」开启 F3 一键拉队友。",
+            TrackingStatus.Ready when snap.IsFollowEnabled =>
+                $"3D 坐标已锁定 · 当前双人距离 {snap.CurrentCharacterDistanceMeters:F1}m（目标 {snap.FollowDistanceMeters:F1}m · F2 关闭 / F3 拉回）",
+            TrackingStatus.Ready =>
+                $"3D 坐标已锁定 · 当前双人距离 {snap.CurrentCharacterDistanceMeters:F1}m · 按 F2 开启贴身跟随，按 C 可锁键切人。",
+            TrackingStatus.PausedOrCutscene =>
+                $"{snap.TrackingStatusText} · 恢复游玩后自动继续 3D 闭环跟随。",
+            _ =>
+                $"3D 追踪：{snap.TrackingStatusText} · 进双人关卡后按 F2 开启贴身跟随。"
+        };
+
         bool hasAnyLock = snap.Player1Locks.HasAnyLock || snap.Player2Locks.HasAnyLock;
 
-        _btnSwitchPlayer.Text = snap.Mode == ControlMode.SinglePlayer2 ? "切回 P1 科迪" : "切到 P2 小梅";
+        _btnSwitchPlayer.Text = snap.Mode == ControlMode.SinglePlayer2 ? "切回 P1" : "切到 P2";
         _btnSwitchPlayer.AccentColor = snap.Mode == ControlMode.SinglePlayer2 ? UiTheme.CodyBlue : UiTheme.MayOrange;
+        _btnFollowMode.IsActive = snap.IsFollowEnabled && snap.Mode != ControlMode.SyncBoth;
         _btnSyncMode.IsActive = snap.Mode == ControlMode.SyncBoth;
         _btnClearLocks.IsActive = hasAnyLock;
-        _btnClearLocks.Text = hasAnyLock ? "清空锁键 (有锁)" : "清空锁键";
+        _btnClearLocks.Text = hasAnyLock ? "清空锁键" : "清空锁键";
 
         bool p1Active = snap.IsCapturing && (snap.Mode == ControlMode.SinglePlayer1 || snap.Mode == ControlMode.SyncBoth);
         bool p2Active = snap.IsCapturing && (snap.Mode == ControlMode.SinglePlayer2 || snap.Mode == ControlMode.SyncBoth);
+        bool p1Following = snap.IsCapturing && snap.IsFollowEnabled && snap.Mode == ControlMode.SinglePlayer2 && !snap.Player1Locks.HasAnyLock;
+        bool p2Following = snap.IsCapturing && snap.IsFollowEnabled && snap.Mode == ControlMode.SinglePlayer1 && !snap.Player2Locks.HasAnyLock;
 
-        _p1Preview.UpdateTelemetry(p1Active, snap.Player1State, snap.Player1Locks);
-        _p2Preview.UpdateTelemetry(p2Active, snap.Player2State, snap.Player2Locks);
+        _p1Preview.UpdateTelemetry(p1Active, p1Following, snap.Player1State, snap.Player1Locks);
+        _p2Preview.UpdateTelemetry(p2Active, p2Following, snap.Player2State, snap.Player2Locks);
 
         if (_hudForm.Visible)
             _hudForm.UpdateTelemetry(snap, _settings.ShowHudKeyHints);
@@ -981,5 +1060,21 @@ public sealed class MainForm : Form
         string diag = _interceptor.LastDiagnostic;
         if (!string.IsNullOrEmpty(diag) && diag != "等待输入事件..." && _lblLastNotice.Text != diag)
             _lblLastNotice.Text = diag;
+    }
+
+    private static string BuildFollowSubtitle(string followerName, RouterTelemetrySnapshot snap)
+    {
+        if (snap.TrackingStatus == TrackingStatus.Ready)
+        {
+            if (snap.IsFollowBlocked)
+            {
+                return snap.SummonEnabled
+                    ? $"{followerName} 遇复杂地形暂停 · 按 F3 一键拉回你身旁，或按 Tab 切人"
+                    : $"{followerName} 遇复杂地形暂停 · 可按 Tab 手动过或在设置开启 F3 拉队友";
+            }
+            string state = snap.IsFollowerMoving ? "紧跟中" : "已贴身";
+            return $"{followerName} 3D 闭环{state} · 当前距 {snap.CurrentCharacterDistanceMeters:F1}m（目标 {snap.FollowDistanceMeters:F1}m · F2 关闭）";
+        }
+        return $"{snap.TrackingStatusText}（目标 {snap.FollowDistanceMeters:F1}m · F2 关闭）";
     }
 }

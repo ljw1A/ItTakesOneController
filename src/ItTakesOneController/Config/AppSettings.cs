@@ -34,6 +34,18 @@ public sealed class AppSettings
     /// <summary>HUD 浮窗中显示 Xbox 手柄↔键盘 极简按键对照提示</summary>
     public bool ShowHudKeyHints { get; set; } = true;
 
+    /// <summary>3D 闭环贴身跟随目标停靠距离（米，范围 0.80 ~ 3.00，默认 1.20）</summary>
+    public double FollowDistanceMeters { get; set; } = 1.20;
+
+    /// <summary>跟随时遇台阶高差、领跑跳点或卡墙自动跳跃脱困（默认开启）</summary>
+    public bool FollowAutoJump { get; set; } = true;
+
+    /// <summary>角色跟随时是否平滑旋转副视角朝向领跑者（默认开启）</summary>
+    public bool FollowCameraRotation { get; set; } = true;
+
+    /// <summary>允许按 F3 一键将另一名角色拉回身边（默认关闭以保持绝对纯只读；仅在按下 F3 瞬间临时写入坐标，绝不修改游戏文件）</summary>
+    public bool EnableSummonTeammate { get; set; } = false;
+
     /// <summary>切换角色/模式/锁键时播放轻提示音</summary>
     public bool EnableSoundFeedback { get; set; } = true;
 
@@ -118,6 +130,7 @@ public sealed class AppSettings
         AntiDeadzone = Math.Clamp(AntiDeadzone, 0.0, 0.35);
         ResponseExponent = Math.Clamp(ResponseExponent, 0.4, 2.0);
         MouseSmoothing = Math.Clamp(MouseSmoothing, 0.15, 0.90);
+        FollowDistanceMeters = Math.Clamp(FollowDistanceMeters, 0.80, 3.00);
     }
 
     public AppSettings Clone() => (AppSettings)MemberwiseClone();
