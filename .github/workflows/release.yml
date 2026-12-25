@@ -165,3 +165,11 @@ jobs:
             release_assets/ItTakesOneController-*-win-x64-portable.zip
             release_assets/ItTakesOneController-*-win-x64-lite.zip
             release_assets/SHA256SUMS.txt
+
+      - name: Ensure Release notes are updated
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          gh release edit $tag --title "双人成行 · 单人双柄切控器 $tag" --notes-file release_assets/RELEASE_NOTES.md
