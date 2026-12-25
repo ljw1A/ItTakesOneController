@@ -123,7 +123,7 @@ public sealed class HudOverlayForm : Form
         _snapshot = snapshot;
         _showKeyHints = showKeyHints;
 
-        int targetW = showKeyHints ? 740 : 500;
+        int targetW = showKeyHints ? 740 : (snapshot.SummonEnabled ? 560 : 500);
         int targetH = showKeyHints ? 80 : 44;
 
         if (_logicalWidth != targetW || _logicalHeight != targetH)
@@ -150,29 +150,47 @@ public sealed class HudOverlayForm : Form
         string mainText;
         RichSegment[] subSegments;
 
+        bool summonEnabled = snap?.SummonEnabled == true;
+
         if (snap is null || !snap.IsCapturing)
         {
             accent = UiTheme.SuccessGreen;
             mainText = "自由鼠标";
-            subSegments =
-            [
-                new("进入「选择角色」界面后按 ", UiTheme.TextSecondary, false),
-                new("F12", UiTheme.TextPrimary, true),
-                new(" 开启双柄接管", UiTheme.TextSecondary, false)
-            ];
+            subSegments = summonEnabled
+                ? [
+                    new("进入「选择角色」界面后按 ", UiTheme.TextSecondary, false),
+                    new("F12", UiTheme.TextPrimary, true),
+                    new(" 开启接管  ·  ", UiTheme.TextSecondary, false),
+                    new("F3", UiTheme.AmberText, true),
+                    new(" 拉队友", UiTheme.TextSecondary, false)
+                  ]
+                : [
+                    new("进入「选择角色」界面后按 ", UiTheme.TextSecondary, false),
+                    new("F12", UiTheme.TextPrimary, true),
+                    new(" 开启双柄接管", UiTheme.TextSecondary, false)
+                  ];
         }
         else if (!snap.IsGameWindowFocused)
         {
             accent = UiTheme.TextSecondary;
             mainText = "等待游戏";
-            subSegments =
-            [
-                new("切入游戏自动接管  ·  ", UiTheme.TextSecondary, false),
-                new("F12", UiTheme.TextPrimary, true),
-                new(" 松鼠  ·  ", UiTheme.TextSecondary, false),
-                new("F10", UiTheme.TextPrimary, true),
-                new(" 隐藏", UiTheme.TextSecondary, false)
-            ];
+            subSegments = summonEnabled
+                ? [
+                    new("切入游戏自动接管  ·  ", UiTheme.TextSecondary, false),
+                    new("F3", UiTheme.AmberText, true),
+                    new(" 拉队友  ·  ", UiTheme.TextSecondary, false),
+                    new("F12", UiTheme.TextPrimary, true),
+                    new(" 松鼠  ·  ", UiTheme.TextSecondary, false),
+                    new("F10", UiTheme.TextPrimary, true),
+                    new(" 隐藏", UiTheme.TextSecondary, false)
+                  ]
+                : [
+                    new("切入游戏自动接管  ·  ", UiTheme.TextSecondary, false),
+                    new("F12", UiTheme.TextPrimary, true),
+                    new(" 松鼠  ·  ", UiTheme.TextSecondary, false),
+                    new("F10", UiTheme.TextPrimary, true),
+                    new(" 隐藏", UiTheme.TextSecondary, false)
+                  ];
         }
         else
         {
@@ -181,27 +199,39 @@ public sealed class HudOverlayForm : Form
                 case ControlMode.SinglePlayer1:
                     accent = UiTheme.CodyBlue;
                     mainText = "P1 科迪";
-                    subSegments = BuildActiveSubSegments();
+                    subSegments = BuildActiveSubSegments(summonEnabled);
                     break;
                 case ControlMode.SinglePlayer2:
                     accent = UiTheme.MayOrange;
                     mainText = "P2 小梅";
-                    subSegments = BuildActiveSubSegments();
+                    subSegments = BuildActiveSubSegments(summonEnabled);
                     break;
                 default:
                     accent = UiTheme.SyncPurple;
                     mainText = "双人同步";
-                    subSegments =
-                    [
-                        new("~", UiTheme.SyncPurple, true),
-                        new(" / ", UiTheme.TextMuted, false),
-                        new("Tab", UiTheme.TextPrimary, true),
-                        new(" 退出同步  ·  ", UiTheme.TextSecondary, false),
-                        new("R", UiTheme.AmberText, true),
-                        new(" 清锁  ·  ", UiTheme.TextSecondary, false),
-                        new("F12", UiTheme.TextPrimary, true),
-                        new(" 松鼠标", UiTheme.TextSecondary, false)
-                    ];
+                    subSegments = summonEnabled
+                        ? [
+                            new("~", UiTheme.SyncPurple, true),
+                            new(" / ", UiTheme.TextMuted, false),
+                            new("Tab", UiTheme.TextPrimary, true),
+                            new(" 退出同步  ·  ", UiTheme.TextSecondary, false),
+                            new("F3", UiTheme.AmberText, true),
+                            new(" 拉队友  ·  ", UiTheme.TextSecondary, false),
+                            new("R", UiTheme.AmberText, true),
+                            new(" 清锁  ·  ", UiTheme.TextSecondary, false),
+                            new("F12", UiTheme.TextPrimary, true),
+                            new(" 松鼠", UiTheme.TextSecondary, false)
+                          ]
+                        : [
+                            new("~", UiTheme.SyncPurple, true),
+                            new(" / ", UiTheme.TextMuted, false),
+                            new("Tab", UiTheme.TextPrimary, true),
+                            new(" 退出同步  ·  ", UiTheme.TextSecondary, false),
+                            new("R", UiTheme.AmberText, true),
+                            new(" 清锁  ·  ", UiTheme.TextSecondary, false),
+                            new("F12", UiTheme.TextPrimary, true),
+                            new(" 松鼠标", UiTheme.TextSecondary, false)
+                          ];
                     break;
             }
         }
@@ -302,6 +332,21 @@ public sealed class HudOverlayForm : Form
             g.FillPath(bBg, badgePath);
             using var bFg = new SolidBrush(fgCol);
             g.DrawString(badgeText, badgeFont, bFg, new RectangleF(badgeRect.X + 8f * s, badgeRect.Y, badgeRect.Width - 14f * s, badgeRect.Height), sfNear);
+
+            // 若开启了 F3 拉队友且当前徽章未自带 F3 提示，右侧空间充足时直接补上醒目的 F3 拉队友速查
+            float remainX = badgeRect.Right + 12f * s;
+            float remainW = Width - remainX - padX;
+            if (summonEnabled && snap is { IsFollowBlocked: false } && remainW >= 80f * s)
+            {
+                RichSegment[] summonHint =
+                [
+                    new("F3", UiTheme.AmberText, true),
+                    new(" 拉队友  ·  ", UiTheme.TextSecondary, false),
+                    new("F2", FollowCyan, true),
+                    new(" 关跟随", UiTheme.TextSecondary, false)
+                ];
+                DrawRichSegments(g, summonHint, remainX, row1H, remainW, subFont, subBoldFont);
+            }
         }
         else
         {
@@ -318,19 +363,33 @@ public sealed class HudOverlayForm : Form
         }
     }
 
-    private static RichSegment[] BuildActiveSubSegments() =>
-    [
-        new("Tab", UiTheme.CodyBlue, true),
-        new(" 切人  ·  ", UiTheme.TextSecondary, false),
-        new("F2", FollowCyan, true),
-        new(" 跟随  ·  ", UiTheme.TextSecondary, false),
-        new("C", UiTheme.AmberText, true),
-        new(" 锁切  ·  ", UiTheme.TextSecondary, false),
-        new("~", UiTheme.SyncPurple, true),
-        new(" 同步  ·  ", UiTheme.TextSecondary, false),
-        new("Alt", UiTheme.TextPrimary, true),
-        new(" 松鼠", UiTheme.TextSecondary, false)
-    ];
+    private static RichSegment[] BuildActiveSubSegments(bool summonEnabled) => summonEnabled
+        ? [
+            new("Tab", UiTheme.CodyBlue, true),
+            new(" 切人  ·  ", UiTheme.TextSecondary, false),
+            new("F2", FollowCyan, true),
+            new(" 跟随  ·  ", UiTheme.TextSecondary, false),
+            new("F3", UiTheme.AmberText, true),
+            new(" 拉队友  ·  ", UiTheme.TextSecondary, false),
+            new("C", UiTheme.AmberText, true),
+            new(" 锁切  ·  ", UiTheme.TextSecondary, false),
+            new("~", UiTheme.SyncPurple, true),
+            new(" 同步  ·  ", UiTheme.TextSecondary, false),
+            new("Alt", UiTheme.TextPrimary, true),
+            new(" 松鼠", UiTheme.TextSecondary, false)
+          ]
+        : [
+            new("Tab", UiTheme.CodyBlue, true),
+            new(" 切人  ·  ", UiTheme.TextSecondary, false),
+            new("F2", FollowCyan, true),
+            new(" 跟随  ·  ", UiTheme.TextSecondary, false),
+            new("C", UiTheme.AmberText, true),
+            new(" 锁切  ·  ", UiTheme.TextSecondary, false),
+            new("~", UiTheme.SyncPurple, true),
+            new(" 同步  ·  ", UiTheme.TextSecondary, false),
+            new("Alt", UiTheme.TextPrimary, true),
+            new(" 松鼠", UiTheme.TextSecondary, false)
+          ];
 
     private static void DrawRichSegments(Graphics g, RichSegment[] segments, float startX, float rowH, float maxW, Font regularFont, Font boldFont)
     {
