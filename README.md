@@ -21,12 +21,12 @@ Play It Takes Two solo with one keyboard and mouse. Switch between Cody and May,
 ## 下载与前置条件
 
 ### 1. 安装虚拟手柄驱动（必装，一次性）
-前往官方仓库下载并安装 [**ViGEmBus**](https://github.com/nefarius/ViGEmBus/releases)（最新 `ViGEmBus_Setup_x64.exe`），安装完成后建议重启电脑一次。
+前往官方仓库下载并安装 [**ViGEmBus**](https://github.com/nefarius/ViGEmBus/releases)（在最新版本的 Assets 中下载安装程序），安装完成后建议重启电脑一次。
 
 ### 2. 下载本工具
 前往本仓库右侧 [**Releases**](../../releases) 页面下载最新压缩包：
 - **普通玩家推荐 `*-win-x64-portable.zip`（免装 .NET 环境便携版）**：解压后直接双击 `ItTakesOneController.exe` 即可运行。
-- 已安装 `.NET 10 Desktop Runtime` 的用户可下载轻量版 `*-win-x64-lite.zip`（约 550 KB）。
+- 已安装 `.NET 10 Desktop Runtime` 的用户可下载轻量版 `*-win-x64-lite.zip`。
 
 ---
 
