@@ -73,7 +73,7 @@ jobs:
 
           foreach ($variant in @('portable', 'lite')) {
             $stage = "publish/$variant"
-            Copy-Item README.md, LICENSE -Destination $stage -Force
+            Copy-Item README.md, LICENSE, THIRD-PARTY-NOTICES.md -Destination $stage -Force
             Get-ChildItem $stage -Filter '*.pdb' | Remove-Item -Force -ErrorAction SilentlyContinue
             $zipPath = "release_assets/ItTakesOneController-$tag-win-x64-$variant.zip"
             Compress-Archive -Path "$stage/*" -DestinationPath $zipPath -Force
@@ -159,7 +159,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
-          name: "双人成行 · 单人双柄切控器 ${{ steps.meta.outputs.tag }}"
+          name: "双人成行 · 双柄键鼠切控器 ${{ steps.meta.outputs.tag }}"
           body_path: release_assets/RELEASE_NOTES.md
           files: |
             release_assets/ItTakesOneController-*-win-x64-portable.zip
@@ -172,4 +172,4 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $tag = "${{ steps.meta.outputs.tag }}"
-          gh release edit $tag --title "双人成行 · 单人双柄切控器 $tag" --notes-file release_assets/RELEASE_NOTES.md
+          gh release edit $tag --title "双人成行 · 双柄键鼠切控器 $tag" --notes-file release_assets/RELEASE_NOTES.md

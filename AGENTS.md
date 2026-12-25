@@ -70,3 +70,21 @@
    - 默认激活的 Tab 标签与页面内容一致；
    - 无任何按钮/文字重叠、无省略号截断、无白色滚动条；
    - 同一列拨动开关笔直右对齐、卡片标题与分割线清晰可见。
+
+---
+
+## 7. 版本发布与文档同步规范
+
+每次功能更新准备同步远端并发布新版本时，必须按以下三步统一收尾（禁止只推代码而遗漏文档或 Release）：
+
+1. **同步文档与截图**：
+   - 更新 `README.md`（功能简介、快速上手步骤、注意事项与第三方许可说明）；
+   - 如界面或新增标签页有变动，使用当前高 DPI 实机截图更新 `docs/images/` 下对应预览图；
+   - 在 `CHANGELOG.md` 顶部补充对应版本号 `## [vX.Y.Z] - YYYY-MM-DD` 的变更条目（供 `release.yml` 自动提取生成 Release Notes）。
+2. **升级版本号与打包配置**：
+   - 同步递增 `src/ItTakesOneController/ItTakesOneController.csproj` 中的 `<Version>`；
+   - 核对 `.github/workflows/release.yml` 的发布包拷贝列表（确保 `README.md`、`LICENSE`、`THIRD-PARTY-NOTICES.md` 等必要声明文件齐全）及 Release 标题；
+   - 运行全量测试并重新打包本地 `dist` 单文件版验证。
+3. **提交推送并打 Tag 触发 Release**：
+   - 提交全部改动并推送 `main`；
+   - 创建并推送对应语义版本标签（如 `git tag -a vX.Y.Z -m "Release vX.Y.Z"`、`git push origin vX.Y.Z`），触发 GitHub Actions 自动构建便携版 / 轻量版压缩包、生成校验和并发布 GitHub Release。
