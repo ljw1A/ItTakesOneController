@@ -6,7 +6,7 @@ using ItTakesOneController.Input;
 namespace ItTakesOneController.UI;
 
 /// <summary>
-/// 全 DPI 自适应、无紫边置顶透明鼠标穿透游戏内 HUD 状态条（v2.0）。
+/// 全 DPI 自适应、无紫边置顶透明鼠标穿透游戏内 HUD 状态条。
 /// </summary>
 public sealed class HudOverlayForm : Form
 {
@@ -14,7 +14,7 @@ public sealed class HudOverlayForm : Form
 
     private RouterTelemetrySnapshot? _snapshot;
     private bool _showKeyHints = true;
-    private int _logicalWidth = 680;
+    private int _logicalWidth = 620;
     private int _logicalHeight = 72;
 
     public HudOverlayForm()
@@ -68,9 +68,6 @@ public sealed class HudOverlayForm : Form
             && _snapshot.IsCapturing == snapshot.IsCapturing
             && _snapshot.IsGameWindowFocused == snapshot.IsGameWindowFocused
             && _snapshot.Mode == snapshot.Mode
-            && _snapshot.DelayedFollowEnabled == snapshot.DelayedFollowEnabled
-            && _snapshot.ActiveComboName == snapshot.ActiveComboName
-            && _snapshot.Macro == snapshot.Macro
             && _snapshot.Player1Locks == snapshot.Player1Locks
             && _snapshot.Player2Locks == snapshot.Player2Locks)
         {
@@ -80,7 +77,7 @@ public sealed class HudOverlayForm : Form
         _snapshot = snapshot;
         _showKeyHints = showKeyHints;
 
-        int targetW = showKeyHints ? 680 : 520;
+        int targetW = showKeyHints ? 620 : 480;
         int targetH = showKeyHints ? 74 : 44;
 
         if (_logicalWidth != targetW || _logicalHeight != targetH)
@@ -126,32 +123,17 @@ public sealed class HudOverlayForm : Form
                 case ControlMode.SinglePlayer1:
                     accent = UiTheme.CodyBlue;
                     mainText = "P1 科迪";
-                    subText = "Tab 切人 · C 锁 · V 连发 · F2 跟跑 · F3 合体";
+                    subText = "Tab 切人 · C 锁键切人 · ~ 双人同步 · 按住 Alt 松鼠标";
                     break;
                 case ControlMode.SinglePlayer2:
                     accent = UiTheme.MayOrange;
                     mainText = "P2 小梅";
-                    subText = "Tab 切人 · C 锁 · V 连发 · F2 跟跑 · F3 合体";
-                    break;
-                case ControlMode.CombinedP1MoveP2Aim:
-                    accent = Color.FromArgb(52, 211, 153);
-                    mainText = "合体 P1移+P2射";
-                    subText = "Tab 互换 · F3 退出";
-                    break;
-                case ControlMode.CombinedP2MoveP1Aim:
-                    accent = Color.FromArgb(52, 211, 153);
-                    mainText = "合体 P2移+P1射";
-                    subText = "Tab 互换 · F3 退出";
-                    break;
-                case ControlMode.MirrorSyncBoth:
-                    accent = Color.FromArgb(244, 114, 182);
-                    mainText = "镜像同步";
-                    subText = "F4 / Tab 退出";
+                    subText = "Tab 切人 · C 锁键切人 · ~ 双人同步 · 按住 Alt 松鼠标";
                     break;
                 default:
                     accent = UiTheme.SyncPurple;
                     mainText = "双人同步";
-                    subText = "~ / Tab 退出 · R 清空";
+                    subText = "~ / Tab 退出同步 · R 清空锁键 · F12 松鼠标";
                     break;
             }
         }
@@ -177,7 +159,6 @@ public sealed class HudOverlayForm : Form
         float row1H = _showKeyHints ? 40f * s : Height;
         float padX = 14f * s;
 
-        // 左侧状态胶囊
         var mainSize = g.MeasureString(mainText, mainFont);
         float pillW = mainSize.Width + 24f * s;
         float pillH = 24f * s;
@@ -196,67 +177,25 @@ public sealed class HudOverlayForm : Form
         float nextX = pillRect.Right + 10f * s;
         float availW = Math.Max(40f * s, Width - nextX - padX);
 
-        string? statusBadge = null;
-        Color badgeBgColor = UiTheme.WithAlpha(UiTheme.AmberWarn, 44);
-        Color badgeFgColor = UiTheme.AmberText;
-
+        var lockTags = new List<string>(2);
         if (snap is not null && snap.IsCapturing)
         {
-            if (snap.Macro.IsRecording)
-            {
-                statusBadge = $"录制中 {snap.Macro.RecordedDurationSeconds:F1}s (F6 停)";
-                badgeBgColor = Color.FromArgb(115, 28, 28);
-                badgeFgColor = Color.FromArgb(254, 202, 202);
-            }
-            else if (!string.IsNullOrEmpty(snap.ActiveComboName))
-            {
-                statusBadge = $"同步触发: {snap.ActiveComboName}";
-                badgeBgColor = Color.FromArgb(84, 34, 165);
-                badgeFgColor = Color.FromArgb(233, 213, 255);
-            }
-            else if (snap.Macro.IsPlaying)
-            {
-                string who = snap.Macro.TargetSlot == PlayerSlot.Player1 ? "P1" : "P2";
-                statusBadge = $"{(snap.Macro.IsLooping ? "循环" : "单次")}回放 → {who} (R 停)";
-                badgeBgColor = Color.FromArgb(28, 56, 128);
-                badgeFgColor = Color.FromArgb(191, 219, 254);
-            }
-            else
-            {
-                var tags = new List<string>(3);
-                if (snap.DelayedFollowEnabled && snap.Mode is ControlMode.SinglePlayer1 or ControlMode.SinglePlayer2)
-                {
-                    tags.Add($"跟跑 {snap.DelayedFollowSeconds:F2}s");
-                    badgeBgColor = Color.FromArgb(22, 74, 94);
-                    badgeFgColor = Color.FromArgb(165, 243, 252);
-                }
-                if (snap.Player1Locks.HasAnyLock)
-                {
-                    tags.Add($"P1锁:{snap.Player1Locks.ToDisplayString()}");
-                    badgeBgColor = UiTheme.WithAlpha(UiTheme.AmberWarn, 44);
-                    badgeFgColor = UiTheme.AmberText;
-                }
-                if (snap.Player2Locks.HasAnyLock)
-                {
-                    tags.Add($"P2锁:{snap.Player2Locks.ToDisplayString()}");
-                    badgeBgColor = UiTheme.WithAlpha(UiTheme.AmberWarn, 44);
-                    badgeFgColor = UiTheme.AmberText;
-                }
-
-                if (tags.Count > 0)
-                    statusBadge = string.Join(" · ", tags);
-            }
+            if (snap.Player1Locks.HasAnyLock)
+                lockTags.Add($"P1锁:{snap.Player1Locks.ToDisplayString()}");
+            if (snap.Player2Locks.HasAnyLock)
+                lockTags.Add($"P2锁:{snap.Player2Locks.ToDisplayString()}");
         }
 
-        if (!string.IsNullOrEmpty(statusBadge))
+        if (lockTags.Count > 0)
         {
-            var badgeSize = g.MeasureString(statusBadge, badgeFont);
+            string lockText = string.Join(" · ", lockTags);
+            var badgeSize = g.MeasureString(lockText, badgeFont);
             var badgeRect = new RectangleF(nextX, (row1H - pillH) / 2f, Math.Min(badgeSize.Width + 16f * s, availW), pillH);
             using var badgePath = UiTheme.CreateRoundedRect(badgeRect, 7f * s);
-            using var bBg = new SolidBrush(badgeBgColor);
+            using var bBg = new SolidBrush(UiTheme.WithAlpha(UiTheme.AmberWarn, 44));
             g.FillPath(bBg, badgePath);
-            using var bFg = new SolidBrush(badgeFgColor);
-            g.DrawString(statusBadge, badgeFont, bFg, new RectangleF(badgeRect.X + 8f * s, badgeRect.Y, badgeRect.Width - 14f * s, badgeRect.Height), sfNear);
+            using var bFg = new SolidBrush(UiTheme.AmberText);
+            g.DrawString(lockText, badgeFont, bFg, new RectangleF(badgeRect.X + 8f * s, badgeRect.Y, badgeRect.Width - 14f * s, badgeRect.Height), sfNear);
         }
         else
         {
@@ -272,7 +211,7 @@ public sealed class HudOverlayForm : Form
             using var hintFont = new Font(UiTheme.FontFamilyName, 7.9f, FontStyle.Regular);
             using var hintBrush = new SolidBrush(UiTheme.TextSecondary);
             using var sfCenter = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap };
-            const string hintLine = "A跳 空格 · X冲 Shift · B砸 Ctrl · Y互 E · RB钩 F · RT主 左键 · LT瞄 右键  |  G双互 · B双砸 · F6录/F7单/F8循";
+            const string hintLine = "A跳 空格 · X冲 Shift · B蹲砸/取消 Ctrl/Q · Y互动 E · RB抓钩 F · LB G · RT主 左键 · LT瞄 右键 · R3 中键";
             g.DrawString(hintLine, hintFont, hintBrush, new RectangleF(padX, row1H, Width - padX * 2f, Height - row1H - 2f * s), sfCenter);
         }
     }

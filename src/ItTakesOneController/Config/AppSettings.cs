@@ -34,12 +34,6 @@ public sealed class AppSettings
     /// <summary>HUD 浮窗中显示 Xbox 手柄↔键盘 极简按键对照提示</summary>
     public bool ShowHudKeyHints { get; set; } = true;
 
-    /// <summary>延迟镜像跟跑的延迟时间（秒，范围 0.2 ~ 1.5，默认 0.55）</summary>
-    public double DelayedFollowSeconds { get; set; } = 0.55;
-
-    /// <summary>连发锁键（Turbo Lock）每秒触发次数（Hz，范围 5 ~ 20，默认 14）</summary>
-    public double TurboFrequencyHz { get; set; } = 14.0;
-
     /// <summary>切换角色/模式/锁键时播放轻提示音</summary>
     public bool EnableSoundFeedback { get; set; } = true;
 
@@ -124,8 +118,6 @@ public sealed class AppSettings
         AntiDeadzone = Math.Clamp(AntiDeadzone, 0.0, 0.35);
         ResponseExponent = Math.Clamp(ResponseExponent, 0.4, 2.0);
         MouseSmoothing = Math.Clamp(MouseSmoothing, 0.15, 0.90);
-        DelayedFollowSeconds = Math.Clamp(DelayedFollowSeconds, 0.20, 1.50);
-        TurboFrequencyHz = Math.Clamp(TurboFrequencyHz, 5.0, 20.0);
     }
 
     public AppSettings Clone() => (AppSettings)MemberwiseClone();

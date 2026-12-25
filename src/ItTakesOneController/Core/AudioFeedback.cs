@@ -12,14 +12,7 @@ public static class AudioFeedback
         ToggleSyncOn,
         ToggleSyncOff,
         LockAndSwitch,
-        TurboLockAndSwitch,
         UnlockAll,
-        AssistModeOn,
-        AssistModeOff,
-        MacroRecordStart,
-        MacroRecordStop,
-        MacroPlay,
-        SyncCombo,
         CaptureEnabled,
         CapturePaused
     }
@@ -52,35 +45,8 @@ public static class AudioFeedback
                         Console.Beep(1046, 40);
                         Console.Beep(784, 55);
                         break;
-                    case Cue.TurboLockAndSwitch:
-                        Console.Beep(1175, 35);
-                        Console.Beep(1396, 35);
-                        Console.Beep(1046, 45);
-                        break;
                     case Cue.UnlockAll:
                         Console.Beep(440, 50);
-                        break;
-                    case Cue.AssistModeOn:
-                        Console.Beep(659, 45);
-                        Console.Beep(1046, 65);
-                        break;
-                    case Cue.AssistModeOff:
-                        Console.Beep(659, 45);
-                        Console.Beep(440, 55);
-                        break;
-                    case Cue.MacroRecordStart:
-                        Console.Beep(988, 70);
-                        break;
-                    case Cue.MacroRecordStop:
-                        Console.Beep(988, 40);
-                        Console.Beep(659, 55);
-                        break;
-                    case Cue.MacroPlay:
-                        Console.Beep(784, 45);
-                        Console.Beep(988, 55);
-                        break;
-                    case Cue.SyncCombo:
-                        Console.Beep(1318, 45);
                         break;
                     case Cue.CaptureEnabled:
                         Console.Beep(784, 50);

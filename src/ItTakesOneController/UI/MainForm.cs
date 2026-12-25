@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using ItTakesOneController.Config;
 using ItTakesOneController.Core;
 using ItTakesOneController.Input;
@@ -6,14 +5,10 @@ using ItTakesOneController.Input;
 namespace ItTakesOneController.UI;
 
 /// <summary>
-/// 主控面板 v2.0（Fluent 暗色高 DPI 现代版式 · 零冗余 · 零截断 · 四标签页清晰分栏）。
+/// 主控面板（Fluent 暗色高 DPI 现代版式 · 零冗余 · 零截断 · 三标签页清晰分栏）。
 /// </summary>
 public sealed class MainForm : Form
 {
-    private static readonly Color EmeraldAccent = Color.FromArgb(16, 185, 129);
-    private static readonly Color CyanAccent = Color.FromArgb(6, 182, 212);
-    private static readonly Color RoseAccent = Color.FromArgb(244, 114, 182);
-
     private readonly AppSettings _settings;
     private readonly ViGEmGamepadManager _gamepadManager = new();
     private readonly DualPlayerRouter _router;
@@ -34,25 +29,13 @@ public sealed class MainForm : Form
 
     // 页 1：双柄监控
     private ModernButton _btnSwitchPlayer = null!;
-    private ModernButton _btnCombined = null!;
     private ModernButton _btnSyncMode = null!;
     private ModernButton _btnClearLocks = null!;
     private StickPreviewControl _p1Preview = null!;
     private StickPreviewControl _p2Preview = null!;
     private Label _lblMonitorTip = null!;
 
-    // 页 2：通关辅助
-    private ModernButton _btnPackCombined = null!;
-    private ModernButton _btnPackFollow = null!;
-    private ModernButton _btnPackMirror = null!;
-    private ModernSliderRow _sldFollowDelay = null!;
-    private ModernSliderRow _sldTurboHz = null!;
-    private ModernButton _btnMacroRecord = null!;
-    private ModernButton _btnMacroPlayOnce = null!;
-    private ModernButton _btnMacroPlayLoop = null!;
-    private StatusPill _pillMacroStatus = null!;
-
-    // 页 3：手感设置
+    // 页 2：手感设置
     private ModernSliderRow _sldSens = null!;
     private ModernSliderRow _sldAimMult = null!;
     private ModernSliderRow _sldDeadzone = null!;
@@ -189,7 +172,7 @@ public sealed class MainForm : Form
 
     private void InitializeLayout()
     {
-        Text = "双人成行 · 单人双柄切控器 v2.0";
+        Text = "双人成行 · 单人双柄切控器";
         StartPosition = FormStartPosition.CenterScreen;
         Size = new Size(S(920), S(660));
         MinimumSize = new Size(S(840), S(610));
@@ -208,7 +191,7 @@ public sealed class MainForm : Form
         };
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, S(86)));  // 1. 顶部主状态卡 + 唯一主操作按钮
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, S(48)));  // 2. 四分段导航栏 + 双状态胶囊
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, S(48)));  // 2. 三分段导航栏 + 双状态胶囊
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));     // 3. 主内容页
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, S(26)));  // 4. 底部极简无框状态条
         Controls.Add(root);
@@ -227,7 +210,6 @@ public sealed class MainForm : Form
         _pages =
         [
             BuildMonitorPage(),
-            BuildAssistPackPage(),
             BuildSettingsPage(),
             BuildGuidePage()
         ];
@@ -351,14 +333,14 @@ public sealed class MainForm : Form
             BackColor = UiTheme.CanvasBg,
             Margin = new Padding(0, S(2), 0, S(4))
         };
-        strip.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(464)));
+        strip.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(360)));
         strip.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         strip.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
         _tabBar = new SegmentedTabBar
         {
             Dock = DockStyle.Fill,
-            Tabs = ["双柄监控", "通关辅助", "手感设置", "键位攻略"]
+            Tabs = ["双柄监控", "手感设置", "键位攻略"]
         };
         _tabBar.SelectedIndexChanged += (_, _) => ShowTabPage(_tabBar.SelectedIndex);
         strip.Controls.Add(_tabBar, 0, 0);
@@ -414,21 +396,21 @@ public sealed class MainForm : Form
             RowCount = 3
         };
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, S(52))); // 4 个核心模式按钮
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, S(52))); // 3 个核心模式按钮
         grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));    // 双虚拟手柄大卡片
-        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, S(52))); // 简洁提示 + 快速跳转
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, S(52))); // 简洁提示 + 跳转键位
         page.Controls.Add(grid);
 
         var actionGrid = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
             BackColor = UiTheme.CanvasBg,
-            ColumnCount = 4,
+            ColumnCount = 3,
             RowCount = 1,
             Margin = new Padding(0, 0, 0, S(8))
         };
-        for (int i = 0; i < 4; i++)
-            actionGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25));
+        for (int i = 0; i < 3; i++)
+            actionGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / 3f));
         actionGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
         _btnSwitchPlayer = new ModernButton
@@ -437,20 +419,9 @@ public sealed class MainForm : Form
             Text = "切到 P2 小梅",
             HotkeyHint = "Tab",
             AccentColor = UiTheme.MayOrange,
-            Margin = new Padding(0, 0, S(6), 0)
+            Margin = new Padding(0, 0, S(7), 0)
         };
         _btnSwitchPlayer.Click += (_, _) => _router.SwitchPlayer();
-
-        _btnCombined = new ModernButton
-        {
-            Dock = DockStyle.Fill,
-            Text = "合体模式",
-            HotkeyHint = "F3",
-            AccentColor = EmeraldAccent,
-            Margin = new Padding(S(4), 0, S(4), 0)
-        };
-        _btnCombined.Click += (_, _) => _router.ToggleCombinedMode();
-        _toolTip.SetToolTip(_btnCombined, "左手移动/跳冲控一人，右手鼠标瞄准开火控另一人（Tab 互换）");
 
         _btnSyncMode = new ModernButton
         {
@@ -465,18 +436,17 @@ public sealed class MainForm : Form
         _btnClearLocks = new ModernButton
         {
             Dock = DockStyle.Fill,
-            Text = "全部清空",
+            Text = "清空锁键",
             HotkeyHint = "R",
             AccentColor = UiTheme.AmberWarn,
-            Margin = new Padding(S(6), 0, 0, 0)
+            Margin = new Padding(S(7), 0, 0, 0)
         };
         _btnClearLocks.Click += (_, _) => _router.ClearAllLocks();
-        _toolTip.SetToolTip(_btnClearLocks, "一键清除全部长按锁、连发锁并停止宏回放");
+        _toolTip.SetToolTip(_btnClearLocks, "一键释放 P1 和 P2 全部已锁定的按键与移动方向");
 
         actionGrid.Controls.Add(_btnSwitchPlayer, 0, 0);
-        actionGrid.Controls.Add(_btnCombined, 1, 0);
-        actionGrid.Controls.Add(_btnSyncMode, 2, 0);
-        actionGrid.Controls.Add(_btnClearLocks, 3, 0);
+        actionGrid.Controls.Add(_btnSyncMode, 1, 0);
+        actionGrid.Controls.Add(_btnClearLocks, 2, 0);
         grid.Controls.Add(actionGrid, 0, 0);
 
         var padGrid = new TableLayoutPanel
@@ -514,37 +484,23 @@ public sealed class MainForm : Form
         {
             Dock = DockStyle.Fill,
             BackColor = UiTheme.CardBg,
-            ColumnCount = 3,
+            ColumnCount = 2,
             RowCount = 1
         };
         tipGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        tipGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(108)));
-        tipGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(108)));
+        tipGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(112)));
         tipGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
         _lblMonitorTip = new Label
         {
             Dock = DockStyle.Fill,
-            Text = "上手提示：先用自由鼠标进「选择角色」，按 F12 确认两人脚下均为手柄图标。",
+            Text = "上手提示：先用自由鼠标进「选择角色」，按 F12 确认两人脚下均为手柄图标；按 C 可锁键并切人。",
             Font = new Font(UiTheme.FontFamilyName, 8.6f),
             ForeColor = UiTheme.TextSecondary,
             TextAlign = ContentAlignment.MiddleLeft,
             AutoEllipsis = true,
             BackColor = UiTheme.CardBg
         };
-
-        var btnToAssist = new ModernButton
-        {
-            Dock = DockStyle.Fill,
-            Text = "通关辅助 →",
-            ShowLeadingDot = false,
-            UseElevatedSurface = true,
-            AccentColor = EmeraldAccent,
-            CornerRadius = 8f,
-            Font = new Font(UiTheme.FontFamilyName, 8.4f, FontStyle.Bold),
-            Margin = new Padding(S(6), S(2), S(4), S(2))
-        };
-        btnToAssist.Click += (_, _) => _tabBar.SelectedIndex = 1;
 
         var btnToGuide = new ModernButton
         {
@@ -555,215 +511,19 @@ public sealed class MainForm : Form
             AccentColor = UiTheme.CodyBlue,
             CornerRadius = 8f,
             Font = new Font(UiTheme.FontFamilyName, 8.4f, FontStyle.Bold),
-            Margin = new Padding(S(4), S(2), 0, S(2))
+            Margin = new Padding(S(6), S(2), 0, S(2))
         };
-        btnToGuide.Click += (_, _) => _tabBar.SelectedIndex = 3;
+        btnToGuide.Click += (_, _) => _tabBar.SelectedIndex = 2;
 
         tipGrid.Controls.Add(_lblMonitorTip, 0, 0);
-        tipGrid.Controls.Add(btnToAssist, 1, 0);
-        tipGrid.Controls.Add(btnToGuide, 2, 0);
+        tipGrid.Controls.Add(btnToGuide, 1, 0);
         tipCard.Controls.Add(tipGrid);
         grid.Controls.Add(tipCard, 0, 2);
 
         return page;
     }
 
-    // ==================== 页 2：通关辅助 ====================
-    private Panel BuildAssistPackPage()
-    {
-        var page = new Panel { BackColor = UiTheme.CanvasBg };
-        var grid = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            BackColor = UiTheme.CanvasBg,
-            ColumnCount = 2,
-            RowCount = 2
-        };
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 52));
-        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 48));
-        page.Controls.Add(grid);
-
-        // 1. 左上卡：协同驾驶与跟跑
-        var c1 = CreateSectionCard("协同与跟跑", EmeraldAccent);
-        c1.Margin = new Padding(0, 0, S(7), S(7));
-        grid.Controls.Add(c1, 0, 0);
-
-        var c1Body = CreateThreeRowCardBody(S(42), S(74));
-        c1.Controls.Add(c1Body);
-
-        var c1Btns = CreateEqualColumns(3);
-        _btnPackCombined = MakeCompactBtn("合体", "F3", EmeraldAccent, () => _router.ToggleCombinedMode(),
-            "左手 WASD+跳冲 控角色 A，右手鼠标瞄准开火控角色 B（Tab 互换），专治空战/划船/Boss");
-        _btnPackFollow = MakeCompactBtn("跟跑", "F2", CyanAccent, () => _router.ToggleDelayedFollow(),
-            "副角色自动延迟复刻你的走位/跳/冲/抓钩，跑酷滑轨只跑一遍");
-        _btnPackMirror = MakeCompactBtn("镜像", "F4", RoseAccent, () => _router.ToggleMirrorSyncMode(),
-            "双人左右反向同步（A/D 与水平视角镜像），专治对称机关与划船", last: true);
-        c1Btns.Controls.Add(_btnPackCombined, 0, 0);
-        c1Btns.Controls.Add(_btnPackFollow, 1, 0);
-        c1Btns.Controls.Add(_btnPackMirror, 2, 0);
-        c1Body.Controls.Add(c1Btns, 0, 0);
-
-        _sldFollowDelay = new ModernSliderRow
-        {
-            Dock = DockStyle.Fill,
-            Title = "延迟跟跑间隔",
-            Subtitle = "副角色滞后复刻时间",
-            Minimum = 20,
-            Maximum = 150,
-            Value = 55,
-            AccentColor = CyanAccent,
-            ValueFormatter = v => $"{v / 100.0:F2}s",
-            Margin = new Padding(0, S(8), 0, 0)
-        };
-        _sldFollowDelay.ValueChanged += (_, _) => OnSettingChanged();
-        c1Body.Controls.Add(_sldFollowDelay, 0, 1);
-
-        c1Body.Controls.Add(MakeFootnote("合体左移右射 · 跟跑自动复刻 · 镜像左右反向（悬停按钮看详解）"), 0, 2);
-
-        // 2. 右上卡：锁键与 QTE 连发
-        var c2 = CreateSectionCard("锁键与 QTE 连发", UiTheme.AmberWarn);
-        c2.Margin = new Padding(S(7), 0, 0, S(7));
-        grid.Controls.Add(c2, 1, 0);
-
-        var c2Body = CreateThreeRowCardBody(S(42), S(74));
-        c2.Controls.Add(c2Body);
-
-        var c2Btns = CreateEqualColumns(3);
-        c2Btns.Controls.Add(MakeCompactBtn("长按锁切", "C", UiTheme.AmberWarn, () => _router.LockCurrentAndSwitch(),
-            "按住喷树液/时间回溯/磁铁/拉杆时按 C（或鼠标侧键2），前一人保持按住并立刻切控另一人"), 0, 0);
-        c2Btns.Controls.Add(MakeCompactBtn("连发锁切", "V", UiTheme.MayOrange, () => _router.TurboLockCurrentAndSwitch(),
-            "按住 E/左键/空格 时按 V，前一人高频自动连点（专治 QTE 狂按挣脱/打气）；重按原键或 R 解锁"), 1, 0);
-        c2Btns.Controls.Add(MakeCompactBtn("全解锁", "R", UiTheme.TextSecondary, () => _router.ClearAllLocks(),
-            "清空双角色全部长按锁与连发锁，并停止动作回放", last: true), 2, 0);
-        c2Body.Controls.Add(c2Btns, 0, 0);
-
-        _sldTurboHz = new ModernSliderRow
-        {
-            Dock = DockStyle.Fill,
-            Title = "连发锁频率",
-            Subtitle = "QTE 狂按 / 自动连射速率",
-            Minimum = 5,
-            Maximum = 20,
-            Value = 14,
-            AccentColor = UiTheme.MayOrange,
-            ValueFormatter = v => $"{v}次/s",
-            Margin = new Padding(0, S(8), 0, 0)
-        };
-        _sldTurboHz.ValueChanged += (_, _) => OnSettingChanged();
-        c2Body.Controls.Add(_sldTurboHz, 0, 1);
-
-        c2Body.Controls.Add(MakeFootnote("按住技能按 C 死死按住切人 · 按 V 高频连点挣脱"), 0, 2);
-
-        // 3. 左下卡：动作录播宏
-        var c3 = CreateSectionCard("动作录播宏", UiTheme.CodyBlue);
-        c3.Margin = new Padding(0, S(7), S(7), 0);
-        grid.Controls.Add(c3, 0, 1);
-
-        var c3Body = CreateThreeRowCardBody(S(42), S(46));
-        c3.Controls.Add(c3Body);
-
-        var c3Btns = CreateEqualColumns(3);
-        _btnMacroRecord = MakeCompactBtn("录制/停", "F6", UiTheme.DangerRed, () => _router.ToggleMacroRecording(),
-            "控角色 A 时按 F6 录制一段操作（最长 30 秒），再按 F6 停止");
-        _btnMacroPlayOnce = MakeCompactBtn("单次播", "F7", UiTheme.CodyBlue, () => _router.ToggleMacroPlayback(loop: false),
-            "切到角色 B 后按 F7，把录好的操作单次回放给角色 A 执行");
-        _btnMacroPlayLoop = MakeCompactBtn("循环播", "F8", UiTheme.SyncPurple, () => _router.ToggleMacroPlayback(loop: true),
-            "切到角色 B 后按 F8，循环回放给角色 A（适合往返踩板/定时开火），按 R 停止", last: true);
-        c3Btns.Controls.Add(_btnMacroRecord, 0, 0);
-        c3Btns.Controls.Add(_btnMacroPlayOnce, 1, 0);
-        c3Btns.Controls.Add(_btnMacroPlayLoop, 2, 0);
-        c3Body.Controls.Add(c3Btns, 0, 0);
-
-        _pillMacroStatus = new StatusPill
-        {
-            Dock = DockStyle.Fill,
-            Text = "尚未录制（按 F6 录制当前角色，最长 30s）",
-            DotColor = UiTheme.TextMuted,
-            PillBg = UiTheme.InputBg,
-            PillBorder = UiTheme.Divider,
-            Margin = new Padding(0, S(10), 0, S(4))
-        };
-        c3Body.Controls.Add(_pillMacroStatus, 0, 1);
-
-        c3Body.Controls.Add(MakeFootnote("F6 录角色A动作 → 切角色B按 F7 单次或 F8 循环代操"), 0, 2);
-
-        // 4. 右下卡：同步脉冲与存档
-        var c4 = CreateSectionCard("同步脉冲与存档", UiTheme.SyncPurple);
-        c4.Margin = new Padding(S(7), S(7), 0, 0);
-        grid.Controls.Add(c4, 1, 1);
-
-        var c4Body = CreateThreeRowCardBody(S(42), S(48));
-        c4.Controls.Add(c4Body);
-
-        var c4Btns = CreateEqualColumns(3);
-        c4Btns.Controls.Add(MakeCompactBtn("同步互动", "G", UiTheme.SyncPurple, () => _router.TriggerSyncCombo(SyncComboKind.SyncInteract),
-            "向两个虚拟手柄 0ms 同步发送 Y 互动脉冲，秒过双人同步拉闸"), 0, 0);
-        c4Btns.Controls.Add(MakeCompactBtn("同步跳砸", "B", UiTheme.SyncPurple, () => _router.TriggerSyncCombo(SyncComboKind.SyncGroundPound),
-            "向两个虚拟手柄 0ms 同步发送跳起+空中下砸，秒过同步臀压按钮"), 1, 0);
-        c4Btns.Controls.Add(MakeCompactBtn("双方互找", "H", CyanAccent, () => _router.TriggerSyncCombo(SyncComboKind.SyncFindPartner),
-            "双人同时触发 R3 查找队友位置", last: true), 2, 0);
-        c4Body.Controls.Add(c4Btns, 0, 0);
-
-        var backupRow = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            BackColor = UiTheme.CardBg,
-            ColumnCount = 2,
-            RowCount = 1,
-            Margin = new Padding(0, S(10), 0, S(2))
-        };
-        backupRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 58));
-        backupRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 42));
-        backupRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-
-        var btnBackup = new ModernButton
-        {
-            Dock = DockStyle.Fill,
-            Text = "一键备份原版存档",
-            AccentColor = UiTheme.SuccessGreen,
-            ShowLeadingDot = true,
-            UseElevatedSurface = true,
-            CornerRadius = 9f,
-            Font = new Font(UiTheme.FontFamilyName, 8.8f, FontStyle.Bold),
-            Margin = new Padding(0, 0, S(8), 0)
-        };
-        btnBackup.Click += (_, _) =>
-        {
-            var res = SaveBackupHelper.BackupGameSaves();
-            MessageBox.Show(res.Message, res.Success ? "存档备份成功" : "备份提示",
-                MessageBoxButtons.OK, res.Success ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
-        };
-        _toolTip.SetToolTip(btnBackup, "只读复制《双人成行》本地存档到本程序 backups\\ 目录，绝不改动原存档");
-
-        var btnOpenBak = new ModernButton
-        {
-            Dock = DockStyle.Fill,
-            Text = "打开备份目录",
-            AccentColor = UiTheme.TextSecondary,
-            ShowLeadingDot = false,
-            UseElevatedSurface = true,
-            CornerRadius = 9f,
-            Font = new Font(UiTheme.FontFamilyName, 8.6f, FontStyle.Regular)
-        };
-        btnOpenBak.Click += (_, _) =>
-        {
-            string dir = SaveBackupHelper.GetBackupRootDirectory();
-            Directory.CreateDirectory(dir);
-            Process.Start(new ProcessStartInfo("explorer.exe", dir) { UseShellExecute = true });
-        };
-
-        backupRow.Controls.Add(btnBackup, 0, 0);
-        backupRow.Controls.Add(btnOpenBak, 1, 0);
-        c4Body.Controls.Add(backupRow, 0, 1);
-
-        c4Body.Controls.Add(MakeFootnote("G/B/H 双柄零延迟精准脉冲 · 存档备份仅只读复制"), 0, 2);
-
-        return page;
-    }
-
-    // ==================== 页 3：手感设置 ====================
+    // ==================== 页 2：手感设置 ====================
     private Panel BuildSettingsPage()
     {
         var page = new Panel { BackColor = UiTheme.CanvasBg };
@@ -779,12 +539,10 @@ public sealed class MainForm : Form
         grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         page.Controls.Add(grid);
 
-        // 左卡：鼠标视角手感
         var sensCard = CreateSectionCard("鼠标视角手感", UiTheme.CodyBlue);
         sensCard.Margin = new Padding(0, 0, S(7), 0);
         grid.Controls.Add(sensCard, 0, 0);
 
-        // 标题栏右上角「恢复默认」轻按钮
         var btnResetSens = new ModernButton
         {
             Size = new Size(S(82), S(24)),
@@ -830,7 +588,6 @@ public sealed class MainForm : Form
         _tglInvertY = MakeToggle("反转鼠标视角 Y 轴", "", topDivider: true);
         sensBody.Controls.Add(_tglInvertY, 0, 4);
 
-        // 右卡：运行与防误锁（8 行笔直右对齐，零滚动条）
         var optCard = CreateSectionCard("运行与防误锁", UiTheme.MayOrange);
         optCard.Margin = new Padding(S(7), 0, 0, 0);
         grid.Controls.Add(optCard, 1, 0);
@@ -870,9 +627,9 @@ public sealed class MainForm : Form
         _tglAutoReleaseOnEsc = MakeToggle("Esc 自动松鼠标", "打开游戏暂停菜单时自动释放");
         _tglHud = MakeToggle("顶部 HUD 浮窗", "置顶穿透状态条 · F10 开关");
         _tglHudKeyHints = MakeToggle("HUD 键位速查条", "浮窗底部显示手柄↔键盘对照");
-        _tglSound = MakeToggle("切控轻提示音", "切人 / 锁键 / 增强模式反馈");
+        _tglSound = MakeToggle("切控轻提示音", "切人 / 锁键 / 同步反馈");
         _tglSecondary = MakeToggle("副手方向键微操", "方向键与小键盘控制另一名角色");
-        _tglSideButtons = MakeToggle("鼠标侧键快捷切人", "侧键1瞬切 · 侧键2长按锁切");
+        _tglSideButtons = MakeToggle("鼠标侧键快捷切人", "侧键1瞬切 · 侧键2锁键切人");
 
         optBody.Controls.Add(_tglLockCursor, 0, 1);
         optBody.Controls.Add(_tglAutoReleaseOnEsc, 0, 2);
@@ -885,7 +642,7 @@ public sealed class MainForm : Form
         return page;
     }
 
-    // ==================== 页 4：键位攻略 ====================
+    // ==================== 页 3：键位攻略 ====================
     private Panel BuildGuidePage()
     {
         var page = new Panel { BackColor = UiTheme.CanvasBg };
@@ -921,48 +678,48 @@ public sealed class MainForm : Form
         mapGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         grid.Controls.Add(mapGrid, 0, 1);
 
-        var cardAssist = new KeyMapCard { Dock = DockStyle.Fill, Margin = new Padding(0, 0, S(6), 0) };
-        cardAssist.Configure("增强与切控热键", EmeraldAccent,
+        var cardControl = new KeyMapCard { Dock = DockStyle.Fill, Margin = new Padding(0, 0, S(6), 0) };
+        cardControl.Configure("核心切控热键", UiTheme.SyncPurple,
         [
-            ("Tab / 侧1", "瞬切 / 合体互换"),
-            ("C / 侧2", "长按锁键并切人"),
-            ("V", "QTE 连发锁切"),
-            ("F3 / F2", "合体 / 延迟跟跑"),
-            ("~ / F4", "同向 / 镜像同步"),
-            ("G / B / H", "双互 / 双砸 / 互找"),
-            ("F6 / F7 / F8", "录宏 / 单次 / 循环"),
-            ("R / F12 / Alt", "全清 / 接管 / 松鼠")
+            ("Tab / 侧键1", "瞬切角色 (P1 ↔ P2)"),
+            ("C / 侧键2", "锁键并切人 (保持动作)"),
+            ("~ (波浪键)", "开关双人同步 (P1+P2)"),
+            ("R", "一键清空全部锁键"),
+            ("F12", "自由鼠标 ↔ 双柄接管"),
+            ("按住 左Alt", "临时释放自由鼠标"),
+            ("Esc", "进菜单并自动松鼠标"),
+            ("F10", "显示 / 隐藏 HUD 浮窗")
         ]);
 
         var cardMain = new KeyMapCard { Dock = DockStyle.Fill, Margin = new Padding(S(4), 0, S(4), 0) };
-        cardMain.Configure("主手键位（键鼠）", UiTheme.CodyBlue,
+        cardMain.Configure("主手键位（当前角色）", UiTheme.CodyBlue,
         [
             ("W A S D", "移动 (左摇杆)"),
-            ("移动鼠标", "视角 (右摇杆)"),
+            ("移动鼠标", "视角 / 瞄准 (右摇杆)"),
             ("左键 / 右键", "主技 RT / 瞄准 LT"),
-            ("空格 / 回车", "跳跃 / 确认 A"),
+            ("空格 / 回车", "跳跃 / 二段跳 / 确认 A"),
             ("左 Shift", "冲刺 / 闪避 X"),
-            ("左Ctrl / 退格", "蹲砸 / 返回 B"),
-            ("E / F / Q", "互动 Y / 抓钩 / LB"),
-            ("中键 / Caps", "找队友 R3 / 快跑")
+            ("左Ctrl / Q", "蹲砸 / 取消 / 返回 B"),
+            ("E / F / G", "互动 Y / 抓钩 RB / LB"),
+            ("中键 / Caps", "找队友 R3 / 快跑 L3")
         ]);
 
-        var cardChapters = new KeyMapCard { Dock = DockStyle.Fill, Margin = new Padding(S(6), 0, 0, 0) };
-        cardChapters.Configure("卡关推荐 & 副手", UiTheme.MayOrange,
+        var cardSecondary = new KeyMapCard { Dock = DockStyle.Fill, Margin = new Padding(S(6), 0, 0, 0) };
+        cardSecondary.Configure("副手微操（另一角色）", UiTheme.MayOrange,
         [
-            ("树液 / 磁铁", "按住按 C 长按锁切"),
-            ("空战 / 划船", "开 F3 合体左移右射"),
-            ("跑酷 / 滑轨", "开 F2 延迟自动跟跑"),
-            ("QTE 狂按", "按住按 V 连发锁切"),
-            ("拉闸 / 臀压", "按 G 双互 / B 双砸"),
-            ("往返机关", "F6 录制 + F8 循环"),
-            ("方向键", "副手移动另一角色"),
-            ("Num0 / + / Del", "副手 跳 / 技 / 互")
+            ("方向键 ↑↓←→", "独立移动另一名角色"),
+            ("Num 0", "跳跃 (A)"),
+            ("Num +", "章节主能力 (RT)"),
+            ("Num Enter", "章节副能力 / 瞄准 (LT)"),
+            ("Delete", "互动 / 机关 (Y)"),
+            ("End", "绳索抓钩 (RB)"),
+            ("右 Shift", "冲刺 / 闪避 (X)"),
+            ("右 Ctrl", "下蹲 / 空中下砸 (B)")
         ]);
 
-        mapGrid.Controls.Add(cardAssist, 0, 0);
+        mapGrid.Controls.Add(cardControl, 0, 0);
         mapGrid.Controls.Add(cardMain, 1, 0);
-        mapGrid.Controls.Add(cardChapters, 2, 0);
+        mapGrid.Controls.Add(cardSecondary, 2, 0);
 
         return page;
     }
@@ -1017,69 +774,6 @@ public sealed class MainForm : Form
         HeaderAccent = accent,
         ShowHeaderDivider = true,
         Padding = UiTheme.ScalePadding(this, 16, 48, 16, 12)
-    };
-
-    private static TableLayoutPanel CreateThreeRowCardBody(int row0Height, int row1Height)
-    {
-        var body = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            BackColor = UiTheme.CardBg,
-            ColumnCount = 1,
-            RowCount = 3
-        };
-        body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        body.RowStyles.Add(new RowStyle(SizeType.Absolute, row0Height));
-        body.RowStyles.Add(new RowStyle(SizeType.Absolute, row1Height));
-        body.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        return body;
-    }
-
-    private static TableLayoutPanel CreateEqualColumns(int count)
-    {
-        var row = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            BackColor = UiTheme.CardBg,
-            ColumnCount = count,
-            RowCount = 1
-        };
-        float pct = 100f / count;
-        for (int i = 0; i < count; i++)
-            row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, pct));
-        row.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        return row;
-    }
-
-    private ModernButton MakeCompactBtn(string text, string hotkey, Color accent, Action onClick, string tooltip, bool last = false)
-    {
-        var btn = new ModernButton
-        {
-            Dock = DockStyle.Fill,
-            Text = text,
-            HotkeyHint = hotkey,
-            AccentColor = accent,
-            ShowLeadingDot = false,
-            UseElevatedSurface = true,
-            CornerRadius = 9f,
-            Font = new Font(UiTheme.FontFamilyName, 8.8f, FontStyle.Bold),
-            Margin = new Padding(0, 0, last ? 0 : S(8), 0)
-        };
-        btn.Click += (_, _) => onClick();
-        _toolTip.SetToolTip(btn, tooltip);
-        return btn;
-    }
-
-    private Label MakeFootnote(string text) => new()
-    {
-        Dock = DockStyle.Fill,
-        Text = text,
-        Font = new Font(UiTheme.FontFamilyName, 8.1f),
-        ForeColor = UiTheme.TextMuted,
-        TextAlign = ContentAlignment.BottomLeft,
-        AutoEllipsis = true,
-        BackColor = UiTheme.CardBg,
-        Padding = new Padding(S(2), 0, 0, S(2))
     };
 
     private ModernSliderRow MakeSlider(string title, string subtitle, int min, int max, int def, Func<int, string> fmt)
@@ -1144,8 +838,6 @@ public sealed class MainForm : Form
             _sldAimMult.Value = Math.Clamp((int)Math.Round(_settings.AimSensitivityMultiplier * 100), _sldAimMult.Minimum, _sldAimMult.Maximum);
             _sldDeadzone.Value = Math.Clamp((int)Math.Round(_settings.AntiDeadzone * 100), _sldDeadzone.Minimum, _sldDeadzone.Maximum);
             _sldSmooth.Value = Math.Clamp((int)Math.Round(_settings.MouseSmoothing * 100), _sldSmooth.Minimum, _sldSmooth.Maximum);
-            _sldFollowDelay.Value = Math.Clamp((int)Math.Round(_settings.DelayedFollowSeconds * 100), _sldFollowDelay.Minimum, _sldFollowDelay.Maximum);
-            _sldTurboHz.Value = Math.Clamp((int)Math.Round(_settings.TurboFrequencyHz), _sldTurboHz.Minimum, _sldTurboHz.Maximum);
             _tglInvertY.Checked = _settings.InvertY;
 
             _tglOnlyTargetGame.Checked = _settings.OnlyTargetGameWindow;
@@ -1172,8 +864,6 @@ public sealed class MainForm : Form
         _settings.AimSensitivityMultiplier = _sldAimMult.Value / 100.0;
         _settings.AntiDeadzone = _sldDeadzone.Value / 100.0;
         _settings.MouseSmoothing = _sldSmooth.Value / 100.0;
-        _settings.DelayedFollowSeconds = _sldFollowDelay.Value / 100.0;
-        _settings.TurboFrequencyHz = _sldTurboHz.Value;
         _settings.InvertY = _tglInvertY.Checked;
 
         _settings.OnlyTargetGameWindow = _tglOnlyTargetGame.Checked;
@@ -1246,37 +936,15 @@ public sealed class MainForm : Form
             {
                 case ControlMode.SinglePlayer1:
                     nextDotColor = UiTheme.CodyBlue;
-                    _lblModeTitle.Text = snap.DelayedFollowEnabled ? "P1 科迪 · 跟跑中" : "P1 科迪";
+                    _lblModeTitle.Text = "P1 科迪";
                     _lblModeTitle.ForeColor = UiTheme.CodyBlue;
-                    _lblModeSub.Text = snap.DelayedFollowEnabled
-                        ? $"P2 小梅延迟 {snap.DelayedFollowSeconds:F2}s 自动复刻你的操作（F2 关闭）"
-                        : focusHint;
+                    _lblModeSub.Text = focusHint;
                     break;
                 case ControlMode.SinglePlayer2:
                     nextDotColor = UiTheme.MayOrange;
-                    _lblModeTitle.Text = snap.DelayedFollowEnabled ? "P2 小梅 · 跟跑中" : "P2 小梅";
+                    _lblModeTitle.Text = "P2 小梅";
                     _lblModeTitle.ForeColor = UiTheme.MayOrange;
-                    _lblModeSub.Text = snap.DelayedFollowEnabled
-                        ? $"P1 科迪延迟 {snap.DelayedFollowSeconds:F2}s 自动复刻你的操作（F2 关闭）"
-                        : focusHint;
-                    break;
-                case ControlMode.CombinedP1MoveP2Aim:
-                    nextDotColor = EmeraldAccent;
-                    _lblModeTitle.Text = "合体模式 · P1 走位 + P2 瞄射";
-                    _lblModeTitle.ForeColor = EmeraldAccent;
-                    _lblModeSub.Text = "左手 WASD/跳冲 控科迪 · 右手鼠标瞄射 控小梅（Tab 互换）";
-                    break;
-                case ControlMode.CombinedP2MoveP1Aim:
-                    nextDotColor = EmeraldAccent;
-                    _lblModeTitle.Text = "合体模式 · P2 走位 + P1 瞄射";
-                    _lblModeTitle.ForeColor = EmeraldAccent;
-                    _lblModeSub.Text = "左手 WASD/跳冲 控小梅 · 右手鼠标瞄射 控科迪（Tab 互换）";
-                    break;
-                case ControlMode.MirrorSyncBoth:
-                    nextDotColor = RoseAccent;
-                    _lblModeTitle.Text = "左右镜像同步";
-                    _lblModeTitle.ForeColor = RoseAccent;
-                    _lblModeSub.Text = "A/D 与水平视角反向同步驱动双角色（F4 / Tab 退出）";
+                    _lblModeSub.Text = focusHint;
                     break;
                 default:
                     nextDotColor = UiTheme.SyncPurple;
@@ -1293,58 +961,19 @@ public sealed class MainForm : Form
             _modeDot.Invalidate();
         }
 
-        bool isCombined = snap.Mode is ControlMode.CombinedP1MoveP2Aim or ControlMode.CombinedP2MoveP1Aim;
-        bool hasAnyLockOrMacro = snap.Player1Locks.HasAnyLock || snap.Player2Locks.HasAnyLock || snap.Macro.IsPlaying;
+        bool hasAnyLock = snap.Player1Locks.HasAnyLock || snap.Player2Locks.HasAnyLock;
 
-        _btnSwitchPlayer.Text = isCombined
-            ? "互换左右手"
-            : (snap.Mode == ControlMode.SinglePlayer2 ? "切回 P1 科迪" : "切到 P2 小梅");
-        _btnSwitchPlayer.AccentColor = isCombined
-            ? EmeraldAccent
-            : (snap.Mode == ControlMode.SinglePlayer2 ? UiTheme.CodyBlue : UiTheme.MayOrange);
-
-        _btnCombined.IsActive = isCombined;
-        _btnPackCombined.IsActive = isCombined;
-        _btnPackFollow.IsActive = snap.DelayedFollowEnabled;
+        _btnSwitchPlayer.Text = snap.Mode == ControlMode.SinglePlayer2 ? "切回 P1 科迪" : "切到 P2 小梅";
+        _btnSwitchPlayer.AccentColor = snap.Mode == ControlMode.SinglePlayer2 ? UiTheme.CodyBlue : UiTheme.MayOrange;
         _btnSyncMode.IsActive = snap.Mode == ControlMode.SyncBoth;
-        _btnPackMirror.IsActive = snap.Mode == ControlMode.MirrorSyncBoth;
-        _btnClearLocks.IsActive = hasAnyLockOrMacro;
-        _btnClearLocks.Text = hasAnyLockOrMacro ? "清空 (进行中)" : "全部清空";
+        _btnClearLocks.IsActive = hasAnyLock;
+        _btnClearLocks.Text = hasAnyLock ? "清空锁键 (有锁)" : "清空锁键";
 
-        var (p1Active, p1Badge, p2Active, p2Badge) = ResolvePreviewBadges(snap);
-        _p1Preview.UpdateTelemetry(p1Active, p1Badge, snap.Player1State, snap.Player1Locks);
-        _p2Preview.UpdateTelemetry(p2Active, p2Badge, snap.Player2State, snap.Player2Locks);
+        bool p1Active = snap.IsCapturing && (snap.Mode == ControlMode.SinglePlayer1 || snap.Mode == ControlMode.SyncBoth);
+        bool p2Active = snap.IsCapturing && (snap.Mode == ControlMode.SinglePlayer2 || snap.Mode == ControlMode.SyncBoth);
 
-        // 宏录制/回放状态刷新
-        _btnMacroRecord.IsActive = snap.Macro.IsRecording;
-        _btnMacroPlayOnce.IsActive = snap.Macro.IsPlaying && !snap.Macro.IsLooping;
-        _btnMacroPlayLoop.IsActive = snap.Macro.IsPlaying && snap.Macro.IsLooping;
-
-        if (snap.Macro.IsRecording)
-        {
-            _pillMacroStatus.Text = $"录制中：{snap.Macro.RecordedDurationSeconds:F1}s（{snap.Macro.FrameCount} 帧），按 F6 停止";
-            _pillMacroStatus.DotColor = UiTheme.DangerRed;
-            _pillMacroStatus.ForeColor = UiTheme.DangerRed;
-        }
-        else if (snap.Macro.IsPlaying)
-        {
-            string who = snap.Macro.TargetSlot == PlayerSlot.Player1 ? "P1 科迪" : "P2 小梅";
-            _pillMacroStatus.Text = $"{(snap.Macro.IsLooping ? "循环" : "单次")}回放 → {who}（{snap.Macro.RecordedDurationSeconds:F1}s，R 停）";
-            _pillMacroStatus.DotColor = UiTheme.CodyBlue;
-            _pillMacroStatus.ForeColor = UiTheme.CodyBlue;
-        }
-        else if (snap.Macro.FrameCount > 0)
-        {
-            _pillMacroStatus.Text = $"已录好：{snap.Macro.RecordedDurationSeconds:F1}s（切人后按 F7 单次 / F8 循环）";
-            _pillMacroStatus.DotColor = UiTheme.SuccessGreen;
-            _pillMacroStatus.ForeColor = UiTheme.TextPrimary;
-        }
-        else
-        {
-            _pillMacroStatus.Text = "尚未录制（按 F6 录制当前角色，最长 30s）";
-            _pillMacroStatus.DotColor = UiTheme.TextMuted;
-            _pillMacroStatus.ForeColor = UiTheme.TextSecondary;
-        }
+        _p1Preview.UpdateTelemetry(p1Active, snap.Player1State, snap.Player1Locks);
+        _p2Preview.UpdateTelemetry(p2Active, snap.Player2State, snap.Player2Locks);
 
         if (_hudForm.Visible)
             _hudForm.UpdateTelemetry(snap, _settings.ShowHudKeyHints);
@@ -1352,21 +981,5 @@ public sealed class MainForm : Form
         string diag = _interceptor.LastDiagnostic;
         if (!string.IsNullOrEmpty(diag) && diag != "等待输入事件..." && _lblLastNotice.Text != diag)
             _lblLastNotice.Text = diag;
-    }
-
-    private static (bool P1Active, string P1Badge, bool P2Active, string P2Badge) ResolvePreviewBadges(RouterTelemetrySnapshot snap)
-    {
-        if (!snap.IsCapturing)
-            return (false, "待命", false, "待命");
-
-        return snap.Mode switch
-        {
-            ControlMode.SinglePlayer1 => (true, "操控中", snap.DelayedFollowEnabled, snap.DelayedFollowEnabled ? "自动跟跑" : "待命"),
-            ControlMode.SinglePlayer2 => (snap.DelayedFollowEnabled, snap.DelayedFollowEnabled ? "自动跟跑" : "待命", true, "操控中"),
-            ControlMode.CombinedP1MoveP2Aim => (true, "左手走位", true, "右手瞄射"),
-            ControlMode.CombinedP2MoveP1Aim => (true, "右手瞄射", true, "左手走位"),
-            ControlMode.MirrorSyncBoth => (true, "镜像同步", true, "镜像反向"),
-            _ => (true, "双人同步", true, "双人同步")
-        };
     }
 }

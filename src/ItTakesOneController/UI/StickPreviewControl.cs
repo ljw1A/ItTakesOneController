@@ -14,9 +14,8 @@ public sealed class StickPreviewControl : Control
     private Color _accentColor = UiTheme.CodyBlue;
     private bool _isActive;
     private bool _hovered;
-    private string _roleBadge = "待命";
     private GamepadState _state = GamepadState.Neutral;
-    private PlayerLockSnapshot _locks = new(GamepadButtons.None, GamepadButtons.None, MoveDirections.None);
+    private PlayerLockSnapshot _locks = new(GamepadButtons.None, MoveDirections.None);
 
     public StickPreviewControl()
     {
@@ -37,13 +36,12 @@ public sealed class StickPreviewControl : Control
         Invalidate();
     }
 
-    public void UpdateTelemetry(bool isActive, string roleBadge, GamepadState state, PlayerLockSnapshot locks)
+    public void UpdateTelemetry(bool isActive, GamepadState state, PlayerLockSnapshot locks)
     {
-        if (_isActive == isActive && _roleBadge == roleBadge && _state == state && _locks == locks)
+        if (_isActive == isActive && _state == state && _locks == locks)
             return;
 
         _isActive = isActive;
-        _roleBadge = roleBadge;
         _state = state;
         _locks = locks;
         Invalidate();
@@ -123,7 +121,7 @@ public sealed class StickPreviewControl : Control
             g.DrawString(_subTitle, subTitleFont, subBrush, new RectangleF(nameX + titleSize.Width + 4f * s, topY + 1f * s, 100f * s, headerH), sfNear);
         }
 
-        string activeTag = string.IsNullOrEmpty(_roleBadge) ? (_isActive ? "操控中" : "待命") : _roleBadge;
+        string activeTag = _isActive ? "操控中" : "待命";
         var tagSize = g.MeasureString(activeTag, badgeFont);
         float tagW = tagSize.Width + 16f * s;
         float tagH = 22f * s;
@@ -200,7 +198,7 @@ public sealed class StickPreviewControl : Control
 
             using var idleBrush = new SolidBrush(UiTheme.TextMuted);
             var textRect = new RectangleF(lockRect.X + 10f * s, lockRect.Y, lockRect.Width - 20f * s, lockRect.Height);
-            g.DrawString("点击切至此角色 · C 长按锁切 · V 连发锁切 · R 全清", labelFont, idleBrush, textRect, sfNear);
+            g.DrawString("点击卡片切换至此角色 · 按 C 可锁键切人", labelFont, idleBrush, textRect, sfNear);
         }
     }
 

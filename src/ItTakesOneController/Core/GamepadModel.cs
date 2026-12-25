@@ -8,12 +8,9 @@ public enum PlayerSlot
 
 public enum ControlMode
 {
-    SinglePlayer1,       // 单控 P1 科迪
-    SinglePlayer2,       // 单控 P2 小梅
-    SyncBoth,            // 双人同向同步（P1 + P2）
-    MirrorSyncBoth,      // 双人左右镜像同步（P1 与 P2 左右反向，专治对称机关/划船）
-    CombinedP1MoveP2Aim, // 合体模式：左手移动/跳冲控 P1，右手鼠标/瞄准开火控 P2
-    CombinedP2MoveP1Aim  // 合体模式：左手移动/跳冲控 P2，右手鼠标/瞄准开火控 P1
+    SinglePlayer1,
+    SinglePlayer2,
+    SyncBoth
 }
 
 [Flags]
@@ -48,13 +45,6 @@ public enum MoveDirections : byte
     Right = 1 << 3
 }
 
-public enum SyncComboKind
-{
-    SyncInteract,     // 双柄 0ms 同步互动 (Y)
-    SyncGroundPound,  // 双柄 0ms 同步跳起 + 空中下砸 (A -> B)
-    SyncFindPartner   // 双柄 0ms 同步查找队友 (R3)
-}
-
 public readonly record struct GamepadState(
     short LeftThumbX,
     short LeftThumbY,
@@ -68,22 +58,27 @@ public readonly record struct GamepadState(
 }
 
 public sealed record PlayerLockSnapshot(
-    GamepadButtons HoldButtons,
-    GamepadButtons TurboButtons,
+    GamepadButtons LockedButtons,
     MoveDirections LockedMove)
 {
-    public bool HasAnyLock => HoldButtons != GamepadButtons.None
-                           || TurboButtons != GamepadButtons.None
-                           || LockedMove != MoveDirections.None;
+    public bool HasAnyLock => LockedButtons != GamepadButtons.None || LockedMove != MoveDirections.None;
 
     public string ToDisplayString()
     {
         if (!HasAnyLock)
             return string.Empty;
 
-        var parts = new List<string>(8);
-        AppendButtons(parts, HoldButtons, "");
-        AppendButtons(parts, TurboButtons, "连发");
+        var parts = new List<string>(6);
+        if (LockedButtons.HasFlag(GamepadButtons.RightTrigger)) parts.Add("RT主技");
+        if (LockedButtons.HasFlag(GamepadButtons.LeftTrigger)) parts.Add("LT瞄准");
+        if (LockedButtons.HasFlag(GamepadButtons.Y)) parts.Add("Y互动");
+        if (LockedButtons.HasFlag(GamepadButtons.RightShoulder)) parts.Add("RB抓钩");
+        if (LockedButtons.HasFlag(GamepadButtons.A)) parts.Add("A跳");
+        if (LockedButtons.HasFlag(GamepadButtons.X)) parts.Add("X冲刺");
+        if (LockedButtons.HasFlag(GamepadButtons.B)) parts.Add("B蹲砸");
+        if (LockedButtons.HasFlag(GamepadButtons.LeftShoulder)) parts.Add("LB");
+        if (LockedButtons.HasFlag(GamepadButtons.LeftThumb)) parts.Add("L3跑");
+        if (LockedButtons.HasFlag(GamepadButtons.RightThumb)) parts.Add("R3找人");
 
         if (LockedMove != MoveDirections.None)
         {
@@ -97,39 +92,12 @@ public sealed record PlayerLockSnapshot(
 
         return string.Join("+", parts);
     }
-
-    private static void AppendButtons(List<string> parts, GamepadButtons buttons, string prefix)
-    {
-        if (buttons == GamepadButtons.None) return;
-        if (buttons.HasFlag(GamepadButtons.RightTrigger)) parts.Add($"{prefix}RT主技");
-        if (buttons.HasFlag(GamepadButtons.LeftTrigger)) parts.Add($"{prefix}LT瞄准");
-        if (buttons.HasFlag(GamepadButtons.Y)) parts.Add($"{prefix}Y互动");
-        if (buttons.HasFlag(GamepadButtons.RightShoulder)) parts.Add($"{prefix}RB抓钩");
-        if (buttons.HasFlag(GamepadButtons.A)) parts.Add($"{prefix}A跳");
-        if (buttons.HasFlag(GamepadButtons.X)) parts.Add($"{prefix}X冲刺");
-        if (buttons.HasFlag(GamepadButtons.B)) parts.Add($"{prefix}B蹲砸");
-        if (buttons.HasFlag(GamepadButtons.LeftShoulder)) parts.Add($"{prefix}LB");
-        if (buttons.HasFlag(GamepadButtons.LeftThumb)) parts.Add($"{prefix}L3跑");
-        if (buttons.HasFlag(GamepadButtons.RightThumb)) parts.Add($"{prefix}R3找人");
-    }
 }
-
-public sealed record MacroTelemetrySnapshot(
-    bool IsRecording,
-    bool IsPlaying,
-    bool IsLooping,
-    PlayerSlot TargetSlot,
-    double RecordedDurationSeconds,
-    int FrameCount);
 
 public sealed record RouterTelemetrySnapshot(
     bool IsCapturing,
     bool IsGameWindowFocused,
     ControlMode Mode,
-    bool DelayedFollowEnabled,
-    double DelayedFollowSeconds,
-    string? ActiveComboName,
-    MacroTelemetrySnapshot Macro,
     GamepadState Player1State,
     GamepadState Player2State,
     PlayerLockSnapshot Player1Locks,

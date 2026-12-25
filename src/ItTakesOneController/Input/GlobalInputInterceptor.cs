@@ -293,8 +293,8 @@ public sealed class GlobalInputInterceptor : IDisposable
             return (IntPtr)1;
         }
 
-        // Alt+Tab / Alt+F4 等系统组合键永不拦截，防止锁死桌面或关窗异常
-        if (altDown && (key == ScanKey.Tab || vk == 0x09 || key == ScanKey.Esc || vk == 0x1B || key == ScanKey.F4 || vk == 0x73))
+        // Alt+Tab 等系统切窗组合键永不拦截，防止锁死桌面
+        if (altDown && (key == ScanKey.Tab || vk == 0x09 || key == ScanKey.Esc || vk == 0x1B))
             return NativeMethods.CallNextHookEx(_keyboardHook, nCode, wParam, lParam);
 
         // Esc 放行给游戏打开/关闭暂停菜单；若当前处于接管态且开启“按 Esc 自动释放鼠标”，自动切回自由鼠标方便选章节/设置
@@ -331,17 +331,7 @@ public sealed class GlobalInputInterceptor : IDisposable
             if (HandleOneShotHotkey(0x43, isDown))
             {
                 _router.LockCurrentAndSwitch();
-                _lastDiagnostic = $"[{_cachedFgProcessName}] C 长按锁键切人 → 当前 {_router.Mode}";
-            }
-            return (IntPtr)1;
-        }
-
-        if (key == ScanKey.V || vk == 0x56)
-        {
-            if (HandleOneShotHotkey(0x56, isDown))
-            {
-                _router.TurboLockCurrentAndSwitch();
-                _lastDiagnostic = $"[{_cachedFgProcessName}] V 连发锁键切人 → 当前 {_router.Mode}";
+                _lastDiagnostic = $"[{_cachedFgProcessName}] C 锁键切人 → 当前 {_router.Mode}";
             }
             return (IntPtr)1;
         }
@@ -361,98 +351,7 @@ public sealed class GlobalInputInterceptor : IDisposable
             if (HandleOneShotHotkey(0x52, isDown))
             {
                 _router.ClearAllLocks();
-                _lastDiagnostic = $"[{_cachedFgProcessName}] R 已清空全部锁定并停止回放";
-            }
-            return (IntPtr)1;
-        }
-
-        // 通关辅助增强包热键：F2 跟跑 | F3 合体 | F4 镜像同步 | F6/F7/F8 录播宏 | G/B/H 同步连招
-        if (key == ScanKey.F2 || vk == 0x71)
-        {
-            if (HandleOneShotHotkey(0x71, isDown))
-            {
-                bool on = _router.ToggleDelayedFollow();
-                _lastDiagnostic = $"[{_cachedFgProcessName}] F2 延迟跟跑：{(on ? "开启" : "关闭")}";
-            }
-            return (IntPtr)1;
-        }
-
-        if (key == ScanKey.F3 || vk == 0x72)
-        {
-            if (HandleOneShotHotkey(0x72, isDown))
-            {
-                _router.ToggleCombinedMode();
-                _lastDiagnostic = $"[{_cachedFgProcessName}] F3 合体模式 → {_router.Mode}";
-            }
-            return (IntPtr)1;
-        }
-
-        if ((key == ScanKey.F4 || vk == 0x73) && !altDown)
-        {
-            if (HandleOneShotHotkey(0x73, isDown))
-            {
-                _router.ToggleMirrorSyncMode();
-                _lastDiagnostic = $"[{_cachedFgProcessName}] F4 镜像同步 → {_router.Mode}";
-            }
-            return (IntPtr)1;
-        }
-
-        if (key == ScanKey.F6 || vk == 0x75)
-        {
-            if (HandleOneShotHotkey(0x75, isDown))
-            {
-                _router.ToggleMacroRecording();
-                _lastDiagnostic = $"[{_cachedFgProcessName}] F6 切换动作录制";
-            }
-            return (IntPtr)1;
-        }
-
-        if (key == ScanKey.F7 || vk == 0x76)
-        {
-            if (HandleOneShotHotkey(0x76, isDown))
-            {
-                _router.ToggleMacroPlayback(loop: false);
-                _lastDiagnostic = $"[{_cachedFgProcessName}] F7 单次播放动作宏";
-            }
-            return (IntPtr)1;
-        }
-
-        if (key == ScanKey.F8 || vk == 0x77)
-        {
-            if (HandleOneShotHotkey(0x77, isDown))
-            {
-                _router.ToggleMacroPlayback(loop: true);
-                _lastDiagnostic = $"[{_cachedFgProcessName}] F8 循环播放动作宏";
-            }
-            return (IntPtr)1;
-        }
-
-        if (key == ScanKey.G || vk == 0x47)
-        {
-            if (HandleOneShotHotkey(0x47, isDown))
-            {
-                _router.TriggerSyncCombo(SyncComboKind.SyncInteract);
-                _lastDiagnostic = $"[{_cachedFgProcessName}] G 双人 0ms 同步互动 (Y)";
-            }
-            return (IntPtr)1;
-        }
-
-        if (key == ScanKey.B || vk == 0x42)
-        {
-            if (HandleOneShotHotkey(0x42, isDown))
-            {
-                _router.TriggerSyncCombo(SyncComboKind.SyncGroundPound);
-                _lastDiagnostic = $"[{_cachedFgProcessName}] B 双人 0ms 同步跳砸 (A→B)";
-            }
-            return (IntPtr)1;
-        }
-
-        if (key == ScanKey.H || vk == 0x48)
-        {
-            if (HandleOneShotHotkey(0x48, isDown))
-            {
-                _router.TriggerSyncCombo(SyncComboKind.SyncFindPartner);
-                _lastDiagnostic = $"[{_cachedFgProcessName}] H 双方 0ms 互找队友 (R3)";
+                _lastDiagnostic = $"[{_cachedFgProcessName}] R 已清空全部锁定";
             }
             return (IntPtr)1;
         }
