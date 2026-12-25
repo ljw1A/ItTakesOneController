@@ -373,7 +373,6 @@ public sealed class DualPlayerRouter : IDisposable
             targetDist = _settings.FollowDistanceMeters;
             _isFollowEnabled = !_isFollowEnabled;
             nowEnabled = _isFollowEnabled;
-            _followController.Reset();
             _lastFollowerMoving = false;
 
             if (nowEnabled && _mode == ControlMode.SyncBoth)
@@ -381,7 +380,9 @@ public sealed class DualPlayerRouter : IDisposable
                 _mode = _lastSinglePlayer == PlayerSlot.Player1 ? ControlMode.SinglePlayer1 : ControlMode.SinglePlayer2;
             }
 
-            followerName = _mode == ControlMode.SinglePlayer1 ? "P2 小梅" : "P1 科迪";
+            var followerSlot = _mode == ControlMode.SinglePlayer1 ? PlayerSlot.Player2 : PlayerSlot.Player1;
+            _followController.OnFollowToggled(nowEnabled, worldSnap, followerSlot);
+            followerName = followerSlot == PlayerSlot.Player2 ? "P2 小梅" : "P1 科迪";
         }
 
         _worldTracker.SetHighFrequency(nowEnabled && _isCapturing);
@@ -537,6 +538,19 @@ public sealed class DualPlayerRouter : IDisposable
             bool followerHasLock = _lockedButtons[followerIdx] != GamepadButtons.None
                                 || _lockedMove[followerIdx] != MoveDirections.None;
 
+            // 只要处于单控接管态，就在后台被动录制领跑者的 3D 示教轨迹（跳墙/二段跳/抓钩/蹲滑）
+            if (_mode != ControlMode.SyncBoth)
+            {
+                var (leaderLxRaw, leaderLyRaw) = MoveToLeftStick(activePrimaryMove);
+                _followController.RecordLeaderDemo(
+                    dtSeconds,
+                    worldSnap,
+                    leaderSlot,
+                    leaderLxRaw / 32767.0,
+                    leaderLyRaw / 32767.0,
+                    activePrimaryBtns);
+            }
+
             ClosedLoopFollowController.FollowOutput followOut;
             if (followActive && !followerHasLock)
             {
@@ -551,7 +565,10 @@ public sealed class DualPlayerRouter : IDisposable
             }
             else
             {
-                _followController.Reset();
+                if (_mode == ControlMode.SyncBoth)
+                    _followController.Reset();
+                else
+                    _followController.OnFollowToggled(false);
                 followOut = ClosedLoopFollowController.FollowOutput.Neutral;
             }
 

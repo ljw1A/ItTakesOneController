@@ -356,6 +356,166 @@ public sealed class CoreEngineTests
     }
 
     [Fact]
+    public void ClosedLoopFollow_LearnsAndReplaysWallJumpChimney_EvenAcrossDifferentCameraAngles()
+    {
+        var tracker = new FakeWorldTracker();
+        var sink = new FakeGamepadSink();
+        var settings = SilentSettings();
+        settings.FollowDistanceMeters = 1.20;
+        settings.FollowAutoJump = true;
+        using var router = new DualPlayerRouter(sink, settings, tracker);
+
+        // 阶段 1：F2 尚未开启，P1（相机朝 +X, Yaw=0°）自己示范走入窄缝并完成左↔右↔左三连跳墙登顶
+        // 起点 (0,0,0) -> 窄缝入口 (200,0,0)
+        for (int i = 0; i <= 20; i++)
+        {
+            tracker.SetPoses(new Vec3(i * 10f, 0, 0), 0f, new Vec3(0, 0, 0), 90f);
+            router.SetPrimaryMove(MoveDirections.Up, true);
+            router.Step(0.02);
+        }
+        router.SetPrimaryMove(MoveDirections.Up, false);
+
+        // 跳墙第 1 跳：向左侧壁 (-Y) 跳起（按 A + Left，持续 0.16s）
+        router.SetPrimaryMove(MoveDirections.Left, true);
+        router.SetPrimaryButton(GamepadButtons.A, true);
+        for (int i = 0; i < 8; i++)
+        {
+            tracker.SetPoses(new Vec3(200, -i * 8f, i * 12f), 0f, new Vec3(0, 0, 0), 90f, p1Air: 0.05f + i * 0.02f);
+            router.Step(0.02);
+        }
+        router.SetPrimaryButton(GamepadButtons.A, false);
+        router.SetPrimaryMove(MoveDirections.Left, false);
+        for (int i = 0; i < 4; i++)
+        {
+            tracker.SetPoses(new Vec3(200, -64f, 100f), 0f, new Vec3(0, 0, 0), 90f, p1Air: 0.25f);
+            router.Step(0.02);
+        }
+
+        // 跳墙第 2 跳：从左壁蹬向右侧壁 (+Y)（按 A + Right，持续 0.16s）
+        router.SetPrimaryMove(MoveDirections.Right, true);
+        router.SetPrimaryButton(GamepadButtons.A, true);
+        for (int i = 0; i < 8; i++)
+        {
+            tracker.SetPoses(new Vec3(200, -64f + i * 16f, 100f + i * 14f), 0f, new Vec3(0, 0, 0), 90f, p1Air: 0.35f + i * 0.02f);
+            router.Step(0.02);
+        }
+        router.SetPrimaryButton(GamepadButtons.A, false);
+        router.SetPrimaryMove(MoveDirections.Right, false);
+        for (int i = 0; i < 4; i++)
+        {
+            tracker.SetPoses(new Vec3(200, 64f, 212f), 0f, new Vec3(0, 0, 0), 90f, p1Air: 0.55f);
+            router.Step(0.02);
+        }
+
+        // 跳墙第 3 跳：从右壁蹬向左侧登顶 (-Y)（按 A + Left，持续 0.16s）
+        router.SetPrimaryMove(MoveDirections.Left, true);
+        router.SetPrimaryButton(GamepadButtons.A, true);
+        for (int i = 0; i < 8; i++)
+        {
+            tracker.SetPoses(new Vec3(200, 64f - i * 12f, 212f + i * 20f), 0f, new Vec3(0, 0, 0), 90f, p1Air: 0.65f + i * 0.02f);
+            router.Step(0.02);
+        }
+        router.SetPrimaryButton(GamepadButtons.A, false);
+        router.SetPrimaryMove(MoveDirections.Left, false);
+
+        // 登顶后在 (200, -20, 380) 站稳等待
+        for (int i = 0; i < 15; i++)
+        {
+            tracker.SetPoses(new Vec3(200, -20f, 380f), 0f, new Vec3(0, 0, 0), 90f, p1Air: 0f);
+            router.Step(0.02);
+        }
+
+        // 阶段 2：P1 在顶部此时才按 F2 呼唤 P2（P2 相机朝 +Y, Yaw=90°，与 P1 差 90°！）
+        Assert.True(router.ToggleFollowMode());
+
+        // 2a. P2 先从 (0,0,0) 走向窄缝入口 (200,0,0)：途中绝不提前乱按 A
+        tracker.SetPoses(new Vec3(200, -20f, 380f), 0f, new Vec3(50, 0, 0), 90f, p1Air: 0f, p2Air: 0f);
+        router.Step(0.02);
+        Assert.False(sink.P2.Buttons.HasFlag(GamepadButtons.A)); // 未到起跳入口不乱跳
+
+        // 2b. P2 到达窄缝入口 (200,0,0) 后开始示教复现：验证复刻出全部 3 次交替跳墙 + 世界左右切换！
+        int wallJumpAPresses = 0;
+        bool prevA = false;
+        bool sawWorldNegY = false; // 朝左壁 (-Y) -> 在 Yaw=90° 相机下即 LeftThumbY < 0
+        bool sawWorldPosY = false; // 朝右壁 (+Y) -> 在 Yaw=90° 相机下即 LeftThumbY > 0
+
+        for (int i = 0; i < 90; i++)
+        {
+            // 让 P2 位置大致跟上攀爬高度（不触发坠落重置）
+            float simZ = Math.Min(360f, i * 4.5f);
+            float simY = i < 20 ? -20f : (i < 42 ? 20f : -20f);
+            tracker.SetPoses(new Vec3(200, -20f, 380f), 0f, new Vec3(200, simY, simZ), 90f, p1Air: 0f, p2Air: i > 8 ? 0.2f : 0f);
+            router.Step(0.02);
+
+            bool curA = sink.P2.Buttons.HasFlag(GamepadButtons.A);
+            if (curA && !prevA) wallJumpAPresses++;
+            if (sink.P2.LeftThumbY < -10000) sawWorldNegY = true;
+            if (sink.P2.LeftThumbY > 10000) sawWorldPosY = true;
+            prevA = curA;
+        }
+
+        Assert.True(wallJumpAPresses >= 3, $"Expected >=3 wall-jump A presses, got {wallJumpAPresses}");
+        Assert.True(sawWorldNegY); // 正确复现向左侧壁推杆（跨 90° 镜头投影）
+        Assert.True(sawWorldPosY); // 正确复现向右侧壁推杆（跨 90° 镜头投影）
+    }
+
+    [Fact]
+    public void ClosedLoopFollow_LearnsGrappleRopeAction_AndRetriesOnSlipFall()
+    {
+        var tracker = new FakeWorldTracker();
+        var sink = new FakeGamepadSink();
+        var settings = SilentSettings();
+        settings.FollowDistanceMeters = 1.20;
+        settings.FollowAutoJump = true;
+        using var router = new DualPlayerRouter(sink, settings, tracker);
+
+        Assert.True(router.ToggleFollowMode());
+
+        // P1 走到 (200,0,0) 按 RB 抓钩摆荡到高台 (500,0,220)
+        for (int i = 0; i <= 10; i++)
+        {
+            tracker.SetPoses(new Vec3(i * 20f, 0, 0), 0f, new Vec3(0, 0, 0), 0f);
+            router.SetPrimaryMove(MoveDirections.Up, true);
+            router.Step(0.02);
+        }
+        router.SetPrimaryButton(GamepadButtons.RightShoulder, true);
+        for (int i = 1; i <= 20; i++)
+        {
+            tracker.SetPoses(new Vec3(200 + i * 15f, 0, i * 11f), 0f, new Vec3(0, 0, 0), 0f, p1Air: i * 0.02f);
+            router.Step(0.02);
+        }
+        router.SetPrimaryButton(GamepadButtons.RightShoulder, false);
+        router.SetPrimaryMove(MoveDirections.Up, false);
+        for (int i = 0; i < 15; i++)
+        {
+            tracker.SetPoses(new Vec3(500, 0, 220), 0f, new Vec3(0, 0, 0), 0f, p1Air: 0f);
+            router.Step(0.02);
+        }
+
+        // P2 抵达起跳入口 (200,0,0) -> 自动复刻按下 RB 抓钩！
+        bool pressedGrappleRb = false;
+        for (int i = 0; i < 20; i++)
+        {
+            tracker.SetPoses(new Vec3(500, 0, 220), 0f, new Vec3(200, 0, 0), 0f, p1Air: 0f, p2Air: 0.05f);
+            router.Step(0.02);
+            if (sink.P2.Buttons.HasFlag(GamepadButtons.RightShoulder))
+                pressedGrappleRb = true;
+        }
+        Assert.True(pressedGrappleRb);
+
+        // 模拟 P2 中途失误掉回底部 (120, 0, 0) 落地 -> 应立即中止旧回放并朝入口 (200,0,0) 走回重试，不再乱按 RB
+        bool stoppedRbAndWalkedToEntry = false;
+        for (int i = 0; i < 20; i++)
+        {
+            tracker.SetPoses(new Vec3(500, 0, 220), 0f, new Vec3(120, 0, 0), 0f, p1Air: 0f, p2Air: 0f);
+            router.Step(0.02);
+            if (!sink.P2.Buttons.HasFlag(GamepadButtons.RightShoulder) && sink.P2.LeftThumbY > 15000)
+                stoppedRbAndWalkedToEntry = true;
+        }
+        Assert.True(stoppedRbAndWalkedToEntry);
+    }
+
+    [Fact]
     public void ClosedLoopFollow_SwapsLeader_YieldsToPauseCutsceneHoldLockAndSecondarySteer()
     {
         var tracker = new FakeWorldTracker();

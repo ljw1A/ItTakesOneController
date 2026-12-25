@@ -446,7 +446,7 @@ public sealed class MainForm : Form
             Margin = new Padding(S(4), 0, S(4), 0)
         };
         _btnFollowMode.Click += (_, _) => _router.ToggleFollowMode();
-        _toolTip.SetToolTip(_btnFollowMode, "只读 3D 坐标闭环贴身跟随：另一名角色实时紧跟你的位置、自动拐弯与跳障（不修改游戏文件与内存）");
+        _toolTip.SetToolTip(_btnFollowMode, "只读 3D 坐标闭环 + 领跑动作示教复现：平地贴身直追，遇跳墙/二段跳/抓钩/蹲滑自动学习并复刻你的通关操作");
 
         _btnSyncMode = new ModernButton
         {

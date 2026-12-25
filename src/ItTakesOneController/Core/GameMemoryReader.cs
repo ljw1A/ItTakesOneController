@@ -230,7 +230,7 @@ public sealed class GameMemoryReader : IGameWorldTracker
 
                 int delayMs = _highFrequency
                     ? (snap.Status == TrackingStatus.Ready ? 10 : 50)
-                    : 100;
+                    : (snap.Status == TrackingStatus.Ready ? 33 : 100);
                 SleepCancellable(delayMs, token);
             }
             catch (OperationCanceledException)
