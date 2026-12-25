@@ -1,5 +1,6 @@
 using ItTakesOneController.Config;
 using ItTakesOneController.Core;
+using ItTakesOneController.Input;
 using Xunit;
 
 namespace ItTakesOneController.Tests;
@@ -721,6 +722,461 @@ public sealed class CoreEngineTests
             (rx, _) = converter.Update(0, 0, 0.005, settings, isAiming: false);
         }
         Assert.Equal(0, rx);
+    }
+
+    private static DualPlayerRouter CreateReadyDualKbmRouter(
+        IVirtualGamepadSink sink,
+        out AppSettings settings,
+        double p1Sens = 1.0,
+        double p2Sens = 1.0)
+    {
+        settings = new AppSettings
+        {
+            OperatingMode = OperatingMode.DualKbm,
+            EnableSoundFeedback = false,
+            StartInMenuFreeMode = false,
+            DualP1MouseSensitivity = p1Sens,
+            DualP2MouseSensitivity = p2Sens,
+            AimSensitivityMultiplier = 0.5,
+            AntiDeadzone = 0.15,
+            ResponseExponent = 1.0,
+            MouseSmoothing = 0.85
+        };
+
+        var router = new DualPlayerRouter(sink, settings);
+        router.SetDualDeviceStatus(true, "四设备已就绪");
+        router.SetCapturing(true);
+        router.SetGameWindowFocused(true);
+        return router;
+    }
+
+    private sealed class ThrowingGamepadSink : IVirtualGamepadSink
+    {
+        public bool IsConnected => true;
+        public string StatusText => "Throwing";
+        public bool ShouldThrow { get; set; }
+        public int ResetCalls { get; private set; }
+        public int GetXInputUserIndex(PlayerSlot slot) => (int)slot;
+        public void Connect() { }
+        public void Disconnect() { }
+        public void SubmitState(PlayerSlot slot, GamepadState state)
+        {
+            if (ShouldThrow)
+                throw new InvalidOperationException("Simulated ViGEm submit failure");
+        }
+        public void ResetAllToNeutral() => ResetCalls++;
+        public void Dispose() { }
+    }
+
+    [Fact]
+    public void DualKbm_SimultaneousSameKey_IndependentRelease_AndMultiKeySameButton()
+    {
+        var sink = new FakeGamepadSink();
+        using var router = CreateReadyDualKbmRouter(sink, out _);
+
+        // 双方同时按住 W
+        router.SetDualKey(PlayerSlot.Player1, ScanKey.W, true);
+        router.SetDualKey(PlayerSlot.Player2, ScanKey.W, true);
+        router.Step(0.005);
+
+        Assert.Equal(32767, sink.P1.LeftThumbY);
+        Assert.Equal(32767, sink.P2.LeftThumbY);
+
+        // P1 单独松开 W，绝不影响 P2
+        router.SetDualKey(PlayerSlot.Player1, ScanKey.W, false);
+        router.Step(0.005);
+
+        Assert.Equal(0, sink.P1.LeftThumbY);
+        Assert.Equal(32767, sink.P2.LeftThumbY);
+
+        // 同槽位多键映射到同一手柄按键（Q 与 LeftCtrl 均映射 B）：松开 Q 时 LeftCtrl 仍保持 B 按住
+        router.SetDualKey(PlayerSlot.Player1, ScanKey.Q, true);
+        router.SetDualKey(PlayerSlot.Player1, ScanKey.LeftCtrl, true);
+        router.Step(0.005);
+        Assert.True(sink.P1.Buttons.HasFlag(GamepadButtons.B));
+        Assert.False(sink.P2.Buttons.HasFlag(GamepadButtons.B));
+
+        router.SetDualKey(PlayerSlot.Player1, ScanKey.Q, false);
+        router.Step(0.005);
+        Assert.True(sink.P1.Buttons.HasFlag(GamepadButtons.B));
+
+        router.SetDualKey(PlayerSlot.Player1, ScanKey.LeftCtrl, false);
+        router.Step(0.005);
+        Assert.False(sink.P1.Buttons.HasFlag(GamepadButtons.B));
+    }
+
+    [Fact]
+    public void DualKbm_OppositeMouseMovement_AndIndependentSensitivities()
+    {
+        var sink = new FakeGamepadSink();
+        using var router = CreateReadyDualKbmRouter(sink, out _, p1Sens: 2.0, p2Sens: 0.6);
+
+        // 两只鼠标同时向相反方向移动
+        router.AddDualMouseDelta(PlayerSlot.Player1, +10, 0);
+        router.AddDualMouseDelta(PlayerSlot.Player2, -10, 0);
+        router.Step(0.005);
+
+        Assert.True(sink.P1.RightThumbX > 5000);
+        Assert.True(sink.P2.RightThumbX < -5000);
+        Assert.True(Math.Abs(sink.P1.RightThumbX) > Math.Abs(sink.P2.RightThumbX));
+
+        // 停止移动后各自独立衰减归零
+        for (int i = 0; i < 15; i++)
+            router.Step(0.005);
+
+        Assert.Equal(0, sink.P1.RightThumbX);
+        Assert.Equal(0, sink.P2.RightThumbX);
+    }
+
+    [Fact]
+    public void DualKbm_AimSensitivityIsolation_P1AimingDoesNotSlowP2()
+    {
+        var sink = new FakeGamepadSink();
+        using var router = CreateReadyDualKbmRouter(sink, out _, p1Sens: 1.0, p2Sens: 1.0);
+
+        // P1 按住右键瞄准 (LT)，P2 按住左键主技能 (RT)，相同鼠标位移下仅 P1 降敏
+        router.SetDualMouseButton(PlayerSlot.Player1, GamepadButtons.LeftTrigger, true);
+        router.SetDualMouseButton(PlayerSlot.Player2, GamepadButtons.RightTrigger, true);
+        router.AddDualMouseDelta(PlayerSlot.Player1, 10, 0);
+        router.AddDualMouseDelta(PlayerSlot.Player2, 10, 0);
+        router.Step(0.005);
+
+        Assert.Equal(255, sink.P1.LeftTrigger);
+        Assert.Equal(0, sink.P1.RightTrigger);
+        Assert.Equal(0, sink.P2.LeftTrigger);
+        Assert.Equal(255, sink.P2.RightTrigger);
+        Assert.True(sink.P1.RightThumbX > 0);
+        Assert.True(sink.P2.RightThumbX > sink.P1.RightThumbX);
+    }
+
+    [Fact]
+    public void DualKbm_ShortTapWithinSingleStep_IsPreservedForOneTick_ThenReleased()
+    {
+        var sink = new FakeGamepadSink();
+        using var router = CreateReadyDualKbmRouter(sink, out _);
+
+        // 同帧内按下并松开 Space、W 与鼠标左键
+        router.SetDualKey(PlayerSlot.Player1, ScanKey.Space, true);
+        router.SetDualKey(PlayerSlot.Player1, ScanKey.Space, false);
+        router.SetDualKey(PlayerSlot.Player1, ScanKey.W, true);
+        router.SetDualKey(PlayerSlot.Player1, ScanKey.W, false);
+        router.SetDualMouseButton(PlayerSlot.Player1, GamepadButtons.RightTrigger, true);
+        router.SetDualMouseButton(PlayerSlot.Player1, GamepadButtons.RightTrigger, false);
+
+        router.Step(0.005);
+        Assert.True(sink.P1.Buttons.HasFlag(GamepadButtons.A));
+        Assert.Equal(255, sink.P1.RightTrigger);
+        Assert.Equal(32767, sink.P1.LeftThumbY);
+        Assert.Equal(GamepadState.Neutral, sink.P2);
+
+        // 下一帧自动释放，不粘键
+        router.Step(0.005);
+        Assert.Equal(GamepadState.Neutral, sink.P1);
+    }
+
+    [Fact]
+    public void DualKbm_DisablesSinglePlayerSwitchLockSyncFollowSummonAndSecondary()
+    {
+        var tracker = new FakeWorldTracker();
+        var sink = new FakeGamepadSink();
+        var settings = new AppSettings
+        {
+            OperatingMode = OperatingMode.DualKbm,
+            EnableSoundFeedback = false,
+            EnableSummonTeammate = true,
+            EnableSecondaryMicroControl = true
+        };
+        using var router = new DualPlayerRouter(sink, settings, tracker);
+        router.SetDualDeviceStatus(true, "就绪");
+        router.SetCapturing(true);
+
+        var initialMode = router.Mode;
+        router.SwitchPlayer();
+        router.SelectPlayer(PlayerSlot.Player2);
+        router.LockCurrentAndSwitch();
+        router.ToggleSyncMode();
+        Assert.False(router.ToggleFollowMode());
+        Assert.False(router.SummonFollowerToLeader(out _));
+        Assert.Equal(0, tracker.SummonCalls);
+        Assert.Equal(initialMode, router.Mode);
+
+        // 单人主/副输入入口在双人模式下不生效
+        router.SetPrimaryMove(MoveDirections.Up, true);
+        router.SetSecondaryMove(MoveDirections.Right, true);
+        router.Step(0.005);
+        Assert.Equal(GamepadState.Neutral, sink.P1);
+        Assert.Equal(GamepadState.Neutral, sink.P2);
+    }
+
+    [Fact]
+    public void DualKbm_FocusLossResetsImmediately_AndWaitsForKeyReleaseBeforeResuming()
+    {
+        var sink = new FakeGamepadSink();
+        using var router = CreateReadyDualKbmRouter(sink, out _);
+
+        router.SetDualKey(PlayerSlot.Player1, ScanKey.W, true);
+        router.AddDualMouseDelta(PlayerSlot.Player1, 20, 0);
+        router.SetDualKey(PlayerSlot.Player2, ScanKey.Space, true);
+        router.SetDualMouseButton(PlayerSlot.Player2, GamepadButtons.LeftTrigger, true);
+        router.Step(0.005);
+
+        Assert.Equal(32767, sink.P1.LeftThumbY);
+        Assert.True(sink.P1.RightThumbX > 0);
+        Assert.True(sink.P2.Buttons.HasFlag(GamepadButtons.A));
+        Assert.Equal(255, sink.P2.LeftTrigger);
+
+        // 失焦瞬间立即双柄归零（无需等待下一帧 Step）
+        router.SetGameWindowFocused(false);
+        Assert.Equal(GamepadState.Neutral, sink.P1);
+        Assert.Equal(GamepadState.Neutral, sink.P2);
+        Assert.True(router.GetTelemetrySnapshot().DualKbmWaitingRelease);
+
+        // 失焦期间 P2 松开了 Space；P1 仍死死按住 W
+        router.NotifyDualKeyReleasedWhileInactive(PlayerSlot.Player2, ScanKey.Space);
+        router.NotifyDualMouseButtonReleasedWhileInactive(PlayerSlot.Player2, GamepadButtons.LeftTrigger);
+        router.Step(0.005);
+        Assert.Equal(GamepadState.Neutral, sink.P1);
+        Assert.Equal(GamepadState.Neutral, sink.P2);
+
+        // 恢复焦点：P1 持续按住 W（重复 Down）仍被拦截，P2 已松开后重新按下立即生效
+        router.SetGameWindowFocused(true);
+        router.SetDualKey(PlayerSlot.Player1, ScanKey.W, true);
+        router.SetDualKey(PlayerSlot.Player2, ScanKey.Space, true);
+        router.Step(0.005);
+        Assert.Equal(0, sink.P1.LeftThumbY);
+        Assert.True(sink.P2.Buttons.HasFlag(GamepadButtons.A));
+
+        // P1 真正松开 W 后再次按下，恢复正常控制
+        router.SetDualKey(PlayerSlot.Player1, ScanKey.W, false);
+        router.SetDualKey(PlayerSlot.Player1, ScanKey.W, true);
+        router.Step(0.005);
+        Assert.Equal(32767, sink.P1.LeftThumbY);
+    }
+
+    [Fact]
+    public void DualKbm_DeviceDisconnect_ResetsImmediately_AndBlocksRecaptureUntilReady()
+    {
+        var sink = new FakeGamepadSink();
+        using var router = CreateReadyDualKbmRouter(sink, out _);
+
+        router.SetDualKey(PlayerSlot.Player1, ScanKey.W, true);
+        router.SetDualKey(PlayerSlot.Player2, ScanKey.D, true);
+        router.Step(0.005);
+        Assert.Equal(32767, sink.P1.LeftThumbY);
+        Assert.Equal(32767, sink.P2.LeftThumbX);
+
+        router.OnDualDeviceDisconnected("P2 键盘已断开");
+        Assert.False(router.IsCapturing);
+        Assert.False(router.DualKbmDevicesReady);
+        Assert.Equal(GamepadState.Neutral, sink.P1);
+        Assert.Equal(GamepadState.Neutral, sink.P2);
+
+        // 设备未就绪时禁止重新开启接管
+        Assert.False(router.ToggleCapturing());
+        Assert.False(router.IsCapturing);
+
+        // 恢复设备就绪后可重新开启
+        router.SetDualDeviceStatus(true, "四设备已就绪");
+        Assert.True(router.ToggleCapturing());
+    }
+
+    [Fact]
+    public void DualKbm_ModeSwitch_ClearsAndResets_AndLegacyConfigDefaultsToSinglePlayer()
+    {
+        var sink = new FakeGamepadSink();
+        using var router = CreateReadyDualKbmRouter(sink, out _);
+
+        router.SetDualKey(PlayerSlot.Player1, ScanKey.W, true);
+        router.SetDualKey(PlayerSlot.Player2, ScanKey.A, true);
+        router.Step(0.005);
+        Assert.Equal(32767, sink.P1.LeftThumbY);
+        Assert.Equal(-32767, sink.P2.LeftThumbX);
+
+        // 切回单人模式：立刻归零并暂停接管，单人功能恢复正常
+        router.SetOperatingMode(OperatingMode.SinglePlayerSwitch);
+        Assert.Equal(OperatingMode.SinglePlayerSwitch, router.OperatingMode);
+        Assert.False(router.IsCapturing);
+        Assert.Equal(GamepadState.Neutral, sink.P1);
+        Assert.Equal(GamepadState.Neutral, sink.P2);
+
+        router.SetCapturing(true);
+        router.SetPrimaryMove(MoveDirections.Up, true);
+        router.Step(0.005);
+        Assert.Equal(32767, sink.P1.LeftThumbY);
+        Assert.Equal(0, sink.P2.LeftThumbX);
+
+        // 旧版配置文件（不含 OperatingMode 与双人绑定字段）加载后保持单人默认行为
+        string tempPath = Path.Combine(Path.GetTempPath(), $"itt_legacy_{Guid.NewGuid():N}.json");
+        try
+        {
+            File.WriteAllText(tempPath, """{"MouseSensitivity":1.42,"StartInMenuFreeMode":true,"InvertY":true}""");
+            var loaded = AppSettings.Load(tempPath);
+            Assert.Equal(OperatingMode.SinglePlayerSwitch, loaded.OperatingMode);
+            Assert.Equal(1.42, loaded.MouseSensitivity, 2);
+            Assert.True(loaded.InvertY);
+            Assert.NotNull(loaded.DualP1Keyboard);
+            Assert.True(loaded.DualP1Keyboard.IsEmpty);
+        }
+        finally
+        {
+            if (File.Exists(tempPath)) File.Delete(tempPath);
+        }
+    }
+
+    [Fact]
+    public void DualKbm_SinkOutputFailure_PausesAndResetsSafely()
+    {
+        var sink = new ThrowingGamepadSink();
+        using var router = CreateReadyDualKbmRouter(sink, out _);
+
+        string? notice = null;
+        router.StatusNotification += msg => notice = msg;
+
+        sink.ShouldThrow = true;
+        router.SetDualKey(PlayerSlot.Player1, ScanKey.W, true);
+        router.Step(0.005);
+
+        Assert.False(router.IsCapturing);
+        Assert.True(sink.ResetCalls >= 1);
+        Assert.Contains("输出异常", notice ?? string.Empty);
+    }
+
+    [Fact]
+    public void DualDeviceBinder_PairingDuplicateMergedReceiverSwapAndNoAutoRebindOnDisconnect()
+    {
+        var k1 = new RawDeviceInfo((IntPtr)101, RawDeviceKind.Keyboard, "rawkbd:046D:C332@SN001.00", "Logitech K1", "046D:C332", true, "pathK1");
+        var m1 = new RawDeviceInfo((IntPtr)201, RawDeviceKind.Mouse, "rawmouse:046D:C08B@SNM01.00", "Logitech M1", "046D:C08B", true, "pathM1");
+        var k2 = new RawDeviceInfo((IntPtr)102, RawDeviceKind.Keyboard, "rawkbd:046D:C332@SN002.00", "Logitech K2", "046D:C332", true, "pathK2");
+        var m2 = new RawDeviceInfo((IntPtr)202, RawDeviceKind.Mouse, "rawmouse:046D:C08B@SNM02.00", "Logitech M2", "046D:C08B", true, "pathM2");
+        var k3 = new RawDeviceInfo((IntPtr)103, RawDeviceKind.Keyboard, "rawkbd:046D:C332@SN003.00", "Logitech K3", "046D:C332", true, "pathK3");
+
+        var binder = new DualDeviceBinder();
+        binder.UpdateConnectedDevices([k1, m1, k2, m2]);
+        binder.StartFullPairing();
+
+        // 非 W 键被拒绝并提示按 W
+        var wrongKey = binder.HandlePairingKeyDown(k1, ScanKey.Space);
+        Assert.False(wrongKey.Accepted);
+        Assert.Equal(DualPairingStep.WaitingP1Keyboard, wrongKey.NextStep);
+
+        // P1 键盘(W) -> P1 鼠标(左击)
+        Assert.True(binder.HandlePairingKeyDown(k1, ScanKey.W).Accepted);
+        Assert.Equal(DualPairingStep.WaitingP1Mouse, binder.PairingStep);
+        Assert.True(binder.HandlePairingMouseLeftDown(m1).Accepted);
+        Assert.Equal(DualPairingStep.WaitingP2Keyboard, binder.PairingStep);
+
+        // P2 误用 P1 同款/合并接收器键盘：明确拒绝并标明已归属 P1 键盘及缺少独立键盘
+        var dupKbd = binder.HandlePairingKeyDown(k1, ScanKey.W);
+        Assert.False(dupKbd.Accepted);
+        Assert.Contains("P1 键盘", dupKbd.Message);
+        Assert.Contains("缺少独立键盘", dupKbd.Message);
+        Assert.Equal(DualPairingStep.WaitingP2Keyboard, binder.PairingStep);
+
+        // P2 正确绑定独立键盘
+        Assert.True(binder.HandlePairingKeyDown(k2, ScanKey.W).Accepted);
+        Assert.Equal(DualPairingStep.WaitingP2Mouse, binder.PairingStep);
+
+        // P2 误用 P1 同款/合并接收器鼠标：明确拒绝并标明已归属 P1 鼠标及缺少独立鼠标
+        var dupMse = binder.HandlePairingMouseLeftDown(m1);
+        Assert.False(dupMse.Accepted);
+        Assert.Contains("P1 鼠标", dupMse.Message);
+        Assert.Contains("缺少独立鼠标", dupMse.Message);
+
+        // P2 正确绑定独立鼠标 -> 全部就绪
+        var done = binder.HandlePairingMouseLeftDown(m2);
+        Assert.True(done.Accepted);
+        Assert.True(done.Completed);
+        Assert.True(binder.GetSnapshot().AllReady);
+
+        // 验证路由归属与整组互换
+        Assert.True(binder.TryResolveKeyboardSlot(k1.Handle, k1.DeviceId, out var slotK1));
+        Assert.Equal(PlayerSlot.Player1, slotK1);
+        binder.SwapPlayers();
+        Assert.True(binder.TryResolveKeyboardSlot(k1.Handle, k1.DeviceId, out var swappedK1));
+        Assert.Equal(PlayerSlot.Player2, swappedK1);
+        Assert.True(binder.TryResolveMouseSlot(m2.Handle, m2.DeviceId, out var swappedM2));
+        Assert.Equal(PlayerSlot.Player1, swappedM2);
+
+        // 断开当前 P1 键盘 (k2) 并插入陌生键盘 k3：报告断开且绝不自动换绑到 k3
+        var disconnected = binder.UpdateConnectedDevices([k1, m1, m2, k3]);
+        Assert.Contains(DualBindingSlot.P1Keyboard, disconnected);
+        Assert.False(binder.GetSnapshot().AllReady);
+        Assert.Equal(DeviceSlotHealth.Disconnected, binder.GetSnapshot().P1Keyboard.Health);
+        Assert.False(binder.TryResolveKeyboardSlot(k3.Handle, k3.DeviceId, out _));
+    }
+
+    [Fact]
+    public void RawDeviceIdentity_DistinguishesSerialPortBluetoothAndInterfaces_AndFlagsPortChangeAmbiguity()
+    {
+        // 1. 同型号有序列号：跨端口稳定且区分接口 MI/COL
+        string idSerialA = RawDeviceIdentity.BuildStableId(
+            RawDeviceKind.Keyboard,
+            @"\\?\HID#VID_046D&PID_C52B&MI_00&Col01#7&1111&0&0000#{884b96c3}",
+            (IntPtr)1,
+            out var infoSerialA,
+            _ => @"USB\VID_046D&PID_C52B\ABC12345");
+        string idSerialB = RawDeviceIdentity.BuildStableId(
+            RawDeviceKind.Keyboard,
+            @"\\?\HID#VID_046D&PID_C52B&MI_01&Col02#7&2222&0&0000#{884b96c3}",
+            (IntPtr)2,
+            out var infoSerialB,
+            _ => @"USB\VID_046D&PID_C52B\ABC12345");
+
+        Assert.True(infoSerialA.FromSerial);
+        Assert.True(infoSerialB.FromSerial);
+        Assert.NotEqual(idSerialA, idSerialB);
+        Assert.EndsWith(".00.01", idSerialA);
+        Assert.EndsWith(".01.02", idSerialB);
+
+        // 2. 蓝牙 GATT HID 设备提取 MAC 与 VID:PID
+        string btId = RawDeviceIdentity.BuildStableId(
+            RawDeviceKind.Mouse,
+            @"\\?\HID#{00001812-0000-1000-8000-00805f9b34fb}_Dev_VID&0217ef_PID&614c_REV&0100_d86df7c22914&Col01#9&18fc05d2&0&0000#{378de44c}",
+            (IntPtr)3,
+            out var btInfo,
+            _ => null);
+        Assert.True(btInfo.FromSerial);
+        Assert.Equal("17EF:614C", btInfo.VidPid);
+        Assert.Contains("BTD86DF7C22914.01", btId);
+
+        // 3. 无序列号设备换 USB 口：不按 VID/PID 自动恢复，标记换口歧义要求重绑
+        string portA = RawDeviceIdentity.BuildStableId(
+            RawDeviceKind.Mouse,
+            @"\\?\HID#VID_1241&PID_1111&MI_00#7&1111&0&0000#{378de44c}",
+            (IntPtr)10,
+            out var infoPortA,
+            _ => @"USB\VID_1241&PID_1111\6&AAAA&0&1");
+        string portB = RawDeviceIdentity.BuildStableId(
+            RawDeviceKind.Mouse,
+            @"\\?\HID#VID_1241&PID_1111&MI_00#7&2222&0&0000#{378de44c}",
+            (IntPtr)11,
+            out var infoPortB,
+            _ => @"USB\VID_1241&PID_1111\6&BBBB&0&2");
+
+        Assert.False(infoPortA.FromSerial);
+        Assert.False(infoPortB.FromSerial);
+        Assert.NotEqual(portA, portB);
+
+        var settings = new AppSettings
+        {
+            DualP1Mouse = new DeviceBindingRecord
+            {
+                DeviceId = portA,
+                DisplayName = "Mouse 1241:1111",
+                VidPid = infoPortA.VidPid,
+                FromSerial = false
+            }
+        };
+        var binder = new DualDeviceBinder();
+        binder.LoadFromSettings(settings);
+        binder.UpdateConnectedDevices(
+        [
+            new RawDeviceInfo((IntPtr)11, RawDeviceKind.Mouse, portB, "Mouse 1241:1111", infoPortB.VidPid, false, "pathB")
+        ]);
+
+        var snap = binder.GetSnapshot();
+        Assert.Equal(DeviceSlotHealth.AmbiguousPortChange, snap.P1Mouse.Health);
+        Assert.False(binder.TryResolveMouseSlot((IntPtr)11, portB, out _));
     }
 
     [Fact]

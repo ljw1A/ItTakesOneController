@@ -2,8 +2,68 @@ using System.Text.Json;
 
 namespace ItTakesOneController.Config;
 
+public enum OperatingMode
+{
+    /// <summary>默认：单人双柄切控模式（保持原版全部功能与行为）</summary>
+    SinglePlayerSwitch = 0,
+
+    /// <summary>新增：双人双键鼠独立模式（同一游戏实例原生分屏，两套键鼠同时驱动双虚拟手柄）</summary>
+    DualKbm = 1
+}
+
+/// <summary>
+/// 单台物理设备的持久化绑定记录。
+/// 恢复时仅按稳定 DeviceId 精确匹配；VidPid 仅用于展示与换口歧义诊断，绝不按 VidPid 或枚举顺序静默换绑。
+/// </summary>
+public sealed class DeviceBindingRecord
+{
+    public string DeviceId { get; set; } = string.Empty;
+    public string DisplayName { get; set; } = string.Empty;
+    public string VidPid { get; set; } = string.Empty;
+    public bool FromSerial { get; set; }
+
+    public bool IsEmpty => string.IsNullOrWhiteSpace(DeviceId);
+
+    public DeviceBindingRecord Clone() => new()
+    {
+        DeviceId = DeviceId,
+        DisplayName = DisplayName,
+        VidPid = VidPid,
+        FromSerial = FromSerial
+    };
+
+    public void Clear()
+    {
+        DeviceId = string.Empty;
+        DisplayName = string.Empty;
+        VidPid = string.Empty;
+        FromSerial = false;
+    }
+}
+
 public sealed class AppSettings
 {
+    /// <summary>当前工作模式（默认单人双柄切控，旧配置加载后自动保持单人模式）</summary>
+    public OperatingMode OperatingMode { get; set; } = OperatingMode.SinglePlayerSwitch;
+
+    /// <summary>双人双键鼠模式：P1 绑定键盘（映射到虚拟手柄 #1）</summary>
+    public DeviceBindingRecord DualP1Keyboard { get; set; } = new();
+
+    /// <summary>双人双键鼠模式：P1 绑定鼠标（映射到虚拟手柄 #1）</summary>
+    public DeviceBindingRecord DualP1Mouse { get; set; } = new();
+
+    /// <summary>双人双键鼠模式：P2 绑定键盘（映射到虚拟手柄 #2）</summary>
+    public DeviceBindingRecord DualP2Keyboard { get; set; } = new();
+
+    /// <summary>双人双键鼠模式：P2 绑定鼠标（映射到虚拟手柄 #2）</summary>
+    public DeviceBindingRecord DualP2Mouse { get; set; } = new();
+
+    /// <summary>双人模式：P1 鼠标转右摇杆灵敏度（范围 0.2 ~ 3.5）</summary>
+    public double DualP1MouseSensitivity { get; set; } = 1.15;
+
+    /// <summary>双人模式：P2 鼠标转右摇杆灵敏度（范围 0.2 ~ 3.5）</summary>
+    public double DualP2MouseSensitivity { get; set; } = 1.15;
+
     /// <summary>鼠标转右摇杆基础灵敏度（默认 1.0，范围 0.2 ~ 3.5）</summary>
     public double MouseSensitivity { get; set; } = 1.15;
 
@@ -125,6 +185,16 @@ public sealed class AppSettings
 
     public void Clamp()
     {
+        if (!Enum.IsDefined(OperatingMode))
+            OperatingMode = OperatingMode.SinglePlayerSwitch;
+
+        DualP1Keyboard ??= new DeviceBindingRecord();
+        DualP1Mouse ??= new DeviceBindingRecord();
+        DualP2Keyboard ??= new DeviceBindingRecord();
+        DualP2Mouse ??= new DeviceBindingRecord();
+
+        DualP1MouseSensitivity = Math.Clamp(DualP1MouseSensitivity, 0.2, 3.5);
+        DualP2MouseSensitivity = Math.Clamp(DualP2MouseSensitivity, 0.2, 3.5);
         MouseSensitivity = Math.Clamp(MouseSensitivity, 0.2, 3.5);
         AimSensitivityMultiplier = Math.Clamp(AimSensitivityMultiplier, 0.2, 1.5);
         AntiDeadzone = Math.Clamp(AntiDeadzone, 0.0, 0.35);
@@ -133,5 +203,13 @@ public sealed class AppSettings
         FollowDistanceMeters = Math.Clamp(FollowDistanceMeters, 0.80, 3.00);
     }
 
-    public AppSettings Clone() => (AppSettings)MemberwiseClone();
+    public AppSettings Clone()
+    {
+        var copy = (AppSettings)MemberwiseClone();
+        copy.DualP1Keyboard = DualP1Keyboard?.Clone() ?? new DeviceBindingRecord();
+        copy.DualP1Mouse = DualP1Mouse?.Clone() ?? new DeviceBindingRecord();
+        copy.DualP2Keyboard = DualP2Keyboard?.Clone() ?? new DeviceBindingRecord();
+        copy.DualP2Mouse = DualP2Mouse?.Clone() ?? new DeviceBindingRecord();
+        return copy;
+    }
 }

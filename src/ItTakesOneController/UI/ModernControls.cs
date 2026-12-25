@@ -875,12 +875,18 @@ internal sealed class StatusPill : Control
 /// </summary>
 internal sealed class StepGuideCard : Control
 {
-    private readonly (string Num, string Title, string Desc, Color Accent)[] _steps =
+    private (string Num, string Title, string Desc, Color Accent)[] _steps =
     [
         ("1", "先进选人界面", "保持自由鼠标，进「本地游玩 → 选择角色」", UiTheme.SuccessGreen),
         ("2", "按 F12 开启接管", "A/D 移左侧按空格选 P1，再按 Tab 选 P2", UiTheme.CodyBlue),
         ("3", "确认双柄图标", "确保两人均显示手柄图标，Esc 可随时松鼠", UiTheme.MayOrange)
     ];
+
+    public void Configure((string Num, string Title, string Desc, Color Accent)[] steps)
+    {
+        _steps = steps;
+        Invalidate();
+    }
 
     public StepGuideCard()
     {

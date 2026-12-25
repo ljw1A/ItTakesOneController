@@ -25,7 +25,13 @@ public sealed class MouseToStickConverter
         _idleSeconds = 0;
     }
 
-    public (short X, short Y) Update(int deltaX, int deltaY, double dtSeconds, AppSettings settings, bool isAiming)
+    public (short X, short Y) Update(
+        int deltaX,
+        int deltaY,
+        double dtSeconds,
+        AppSettings settings,
+        bool isAiming,
+        double? sensitivityOverride = null)
     {
         if (dtSeconds <= 0.0001)
             dtSeconds = 0.005;
@@ -63,7 +69,8 @@ public sealed class MouseToStickConverter
         if (speed < StopSpeedThreshold)
             return (0, 0);
 
-        double sens = settings.MouseSensitivity * (isAiming ? settings.AimSensitivityMultiplier : 1.0);
+        double baseSens = sensitivityOverride ?? settings.MouseSensitivity;
+        double sens = baseSens * (isAiming ? settings.AimSensitivityMultiplier : 1.0);
         double normalized = Math.Clamp((speed * sens) / BaseFullDeflectionCountsPerSecond, 0.0, 1.0);
 
         // 非线性响应曲线 + 反死区补偿（越过 UE4 手柄内置死区，保证轻动鼠标立刻转头）

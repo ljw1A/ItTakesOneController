@@ -1,25 +1,58 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using ItTakesOneController.Config;
 using ItTakesOneController.Core;
 
 namespace ItTakesOneController.Input;
 
+public readonly record struct DualPreviewActivity(
+    MoveDirections P1Move,
+    GamepadButtons P1Buttons,
+    bool P1MouseMovedRecently,
+    MoveDirections P2Move,
+    GamepadButtons P2Buttons,
+    bool P2MouseMovedRecently);
+
 /// <summary>
-/// 全局底层键鼠拦截器：
-/// 1. WH_KEYBOARD_LL：ScanCode + VKCode 双保险精准识别与吞键（免疫中文输入法、NumLock 与特殊驱动）
-/// 2. WH_MOUSE_LL + Raw Input：锁光标模式下从 WH_MOUSE_LL 提取无界相对位移并锚定光标防漂移
-/// 3. 智能防误锁与菜单友好：
-///    - 仅对目标游戏窗口生效（默认 ItTakesTwo），切到桌面/本工具自动放行
-///    - 按 Esc 打开游戏菜单时可自动释放自由鼠标
-///    - 按住 左 Alt 临时释放自由鼠标，松开自动恢复
+/// 全局底层键鼠拦截与统一 Raw Input 协调器：
+/// 1. 单窗口统一注册 Raw Input（键盘 + 鼠标，RIDEV_INPUTSINK | RIDEV_DEVNOTIFY）并处理热插拔；
+/// 2. 单人模式（默认）：完整保留原有 WH_KEYBOARD_LL + WH_MOUSE_LL / Raw Input 行为；
+/// 3. 双人双键鼠模式：
+///    - 所有玩家游戏输入严格只从 Raw Input (hDevice) 按绑定槽位进入 DualPlayerRouter，绝不与低级钩子重复上报；
+///    - WH_MOUSE_LL 在前台接管时拦截传统鼠标移动（锁光标）与点击，同时 Raw Input 仍可按物理鼠标分别上报位移与按键；
+///    - WH_KEYBOARD_LL 在双人模式仅处理全局热键（F12/F10/Esc/左Alt/Ctrl+Alt+F12），对游戏按键透传以保证 Raw Input 键盘事件不丢失；
+///    - 支持配对模式（不向手柄发动作）、预览模式（仅本窗口在双人页前台展示槽位活动，不保存键入内容）以及失焦/断线即时归零。
 /// </summary>
 public sealed class GlobalInputInterceptor : IDisposable
 {
+    private static readonly (int Vk, ScanKey Key)[] MappedDualKeyboardVks =
+    [
+        (0x57, ScanKey.W),
+        (0x53, ScanKey.S),
+        (0x41, ScanKey.A),
+        (0x44, ScanKey.D),
+        (0x20, ScanKey.Space),
+        (0x0D, ScanKey.Enter),
+        (0x08, ScanKey.Backspace),
+        (0xA0, ScanKey.LeftShift),
+        (0xA2, ScanKey.LeftCtrl),
+        (0x51, ScanKey.Q),
+        (0x45, ScanKey.E),
+        (0x46, ScanKey.F),
+        (0x47, ScanKey.G),
+        (0x14, ScanKey.CapsLock),
+        (0x50, ScanKey.P)
+    ];
+
     private readonly DualPlayerRouter _router;
+    private readonly RawInputDeviceManager _rawDevices = new();
+    private readonly DualDeviceBinder _binder = new();
     private readonly uint _ownProcessId;
+
     private IntPtr _cachedFgHwnd = IntPtr.Zero;
     private string _cachedFgProcessName = string.Empty;
     private uint _cachedFgPid;
+    private bool _lastFocusedMatched;
 
     private NativeMethods.LowLevelHookProc? _keyboardProc;
     private NativeMethods.LowLevelHookProc? _mouseProc;
@@ -27,8 +60,9 @@ public sealed class GlobalInputInterceptor : IDisposable
     private IntPtr _mouseHook = IntPtr.Zero;
 
     private readonly HashSet<uint> _downHotkeyIds = [];
+    // 位 0..4 = Left, Right, Middle, X1, X2；记录按下时放行给桌面的鼠标键，确保松开时成对放行不粘键
+    private int _passedMouseButtonsMask;
     private bool _disposed;
-    private bool _rawInputRegistered;
     private bool _leftAltTempFreeMouse;
 
     // 锚定光标位置（屏幕中央，远离边界避免钳位）
@@ -37,18 +71,47 @@ public sealed class GlobalInputInterceptor : IDisposable
     private bool _hasAnchor;
     private long _lastRecenterTick;
 
-    // 实时诊断信息（供主窗口状态栏展示）
+    // 双人预览态（仅在双人配置页前台时更新，不存储原始键入文本）
+    private readonly object _previewLock = new();
+    private readonly HashSet<ScanKey>[] _previewKeys = [[], []];
+    private readonly GamepadButtons[] _previewMouseButtons = new GamepadButtons[2];
+    private readonly long[] _previewMouseMoveTick = new long[2];
+
+    // 实时诊断信息（双人模式仅记录槽位与隔离状态，绝不保存原始键入内容）
     private volatile string _lastDiagnostic = "等待输入事件...";
+    private long _dualRawKeyboardPackets;
+    private long _dualRawMousePackets;
+    private long _dualHookMouseBlocked;
+
     public string LastDiagnostic => _lastDiagnostic;
     public string CurrentForegroundProcess => _cachedFgProcessName;
+    public RawInputDeviceManager RawDevices => _rawDevices;
+    public DualDeviceBinder Binder => _binder;
+    public bool IsRawInputRegistered => _rawDevices.IsRegistered;
+    public long DualRawKeyboardPackets => Interlocked.Read(ref _dualRawKeyboardPackets);
+    public long DualRawMousePackets => Interlocked.Read(ref _dualRawMousePackets);
+    public long DualHookMouseBlocked => Interlocked.Read(ref _dualHookMouseBlocked);
+
+    /// <summary>主窗口位于「双人键鼠」标签页且前台时设为 true，仅用于界面内即时验证四设备归属预览。</summary>
+    public volatile bool IsDualPreviewEnabled;
+
+    /// <summary>配对期间用于忽略用户点击「取消配对」按钮的那次左键。</summary>
+    public Func<bool>? ShouldIgnorePairingMouseClick { get; set; }
 
     public event Action? ToggleHudRequested;
     public event Action? EmergencyExitRequested;
+    public event Action<DualBindingSnapshot>? DualBindingChanged;
+    public event Action<PairingFeedback>? PairingFeedbackReceived;
 
     public GlobalInputInterceptor(DualPlayerRouter router)
     {
         _router = router;
         _ownProcessId = (uint)Environment.ProcessId;
+
+        _binder.LoadFromSettings(_router.Settings);
+        _rawDevices.DevicesChanged += OnRawDevicesChanged;
+        _rawDevices.KeyboardInputReceived += OnRawKeyboardPacket;
+        _rawDevices.MouseInputReceived += OnRawMousePacket;
     }
 
     public void Install(IntPtr messageWindowHandle)
@@ -71,12 +134,15 @@ public sealed class GlobalInputInterceptor : IDisposable
             throw new InvalidOperationException("安装 Windows 全局键鼠钩子失败，请尝试以管理员身份运行。");
         }
 
-        RegisterRawMouse(messageWindowHandle);
+        _rawDevices.Register(messageWindowHandle);
+        SyncDualBindingState();
         UpdateAnchorCenter();
     }
 
     public void Uninstall()
     {
+        _rawDevices.Unregister();
+
         if (_keyboardHook != IntPtr.Zero)
         {
             NativeMethods.UnhookWindowsHookEx(_keyboardHook);
@@ -91,63 +157,332 @@ public sealed class GlobalInputInterceptor : IDisposable
 
         _hasAnchor = false;
         _leftAltTempFreeMouse = false;
+        _passedMouseButtonsMask = 0;
+        ClearPreviewState();
     }
 
     public void ProcessRawInputMessage(IntPtr lParam)
     {
-        if (!_rawInputRegistered) return;
-        if (!ShouldInterceptGameplayInputs() || _leftAltTempFreeMouse) return;
+        _rawDevices.ProcessRawInputMessage(lParam);
+    }
 
-        // 当启用“光标锁定”时，WH_MOUSE_LL 已实时吞掉 WM_MOUSEMOVE 并提供无界位移，避免重复累加
-        if (_router.Settings.LockCursorInGame) return;
+    public void ProcessRawDeviceChangeMessage(IntPtr wParam, IntPtr lParam)
+    {
+        _rawDevices.ProcessDeviceChangeMessage(wParam, lParam);
+    }
 
-        uint size = 0;
-        uint headerSize = (uint)Marshal.SizeOf<NativeMethods.RAWINPUTHEADER>();
-        _ = NativeMethods.GetRawInputData(lParam, NativeMethods.RID_INPUT, IntPtr.Zero, ref size, headerSize);
-        if (size == 0 || size > 256) return;
+    public void ReloadBindingsFromSettings(AppSettings settings)
+    {
+        _binder.LoadFromSettings(settings);
+        SyncDualBindingState();
+    }
 
-        IntPtr buffer = Marshal.AllocHGlobal((int)size);
-        try
+    public void SyncDualBindingState()
+    {
+        var snap = _binder.GetSnapshot();
+        _router.SetDualDeviceStatus(snap.AllReady, snap.SummaryText);
+        DualBindingChanged?.Invoke(snap);
+    }
+
+    public void StartFullDualPairing()
+    {
+        _router.SetCapturing(false);
+        _hasAnchor = false;
+        ClearPreviewState();
+        _rawDevices.Rescan();
+        _binder.StartFullPairing();
+        SyncDualBindingState();
+    }
+
+    public void StartSingleDualPairing(DualBindingSlot slot)
+    {
+        _router.SetCapturing(false);
+        _hasAnchor = false;
+        ClearPreviewState();
+        _rawDevices.Rescan();
+        _binder.StartSingleSlotPairing(slot);
+        SyncDualBindingState();
+    }
+
+    public void CancelDualPairing()
+    {
+        _binder.CancelPairing();
+        SyncDualBindingState();
+    }
+
+    public void SwapDualPlayers(AppSettings settings)
+    {
+        _router.SetCapturing(false);
+        _hasAnchor = false;
+        ClearPreviewState();
+        _binder.SwapPlayers();
+        _binder.WriteToSettings(settings);
+        SyncDualBindingState();
+    }
+
+    public void ClearDualBindings(AppSettings settings)
+    {
+        _router.SetCapturing(false);
+        _hasAnchor = false;
+        ClearPreviewState();
+        _binder.ClearAllBindings();
+        _binder.WriteToSettings(settings);
+        SyncDualBindingState();
+    }
+
+    /// <summary>供 UI 定时器低频调用，确保鼠标点任务栏/外部切窗失焦时也能在 33ms 内即时归零双柄。</summary>
+    public void RefreshForegroundFocus()
+    {
+        _ = ShouldInterceptGameplayInputs();
+    }
+
+    /// <summary>
+    /// 兜底处理本窗口前台时的全局热键：
+    /// Windows 在进程注册 Raw Input 键盘且自身窗口前台时可能跳过 WH_KEYBOARD_LL，
+    /// 若 WH_KEYBOARD_LL 已处理则会吞掉该键不进入 ProcessCmdKey，二者绝不重复触发。
+    /// </summary>
+    public bool HandleOwnWindowHotkeyFallback(Keys keyData)
+    {
+        if (keyData == (Keys.Control | Keys.Alt | Keys.F12))
         {
-            if (NativeMethods.GetRawInputData(lParam, NativeMethods.RID_INPUT, buffer, ref size, headerSize) != size)
-                return;
-
-            var header = Marshal.PtrToStructure<NativeMethods.RAWINPUTHEADER>(buffer);
-            if (header.dwType != NativeMethods.RIM_TYPEMOUSE) return;
-
-            var rawMouse = Marshal.PtrToStructure<NativeMethods.RAWINPUT_MOUSE>(buffer).mouse;
-            if ((rawMouse.usFlags & NativeMethods.MOUSE_MOVE_ABSOLUTE) != 0) return;
-
-            if (rawMouse.lLastX != 0 || rawMouse.lLastY != 0)
-            {
-                _router.AddMouseDelta(rawMouse.lLastX, rawMouse.lLastY);
-            }
+            EmergencyExitRequested?.Invoke();
+            return true;
         }
-        finally
+
+        if (keyData == Keys.F12)
         {
-            Marshal.FreeHGlobal(buffer);
+            TriggerToggleCapturing();
+            return true;
+        }
+
+        if (keyData == Keys.F10)
+        {
+            ToggleHudRequested?.Invoke();
+            return true;
+        }
+
+        return false;
+    }
+
+    public DualPreviewActivity GetDualPreviewActivity()
+    {
+        long now = Environment.TickCount64;
+        lock (_previewLock)
+        {
+            var (p1Move, p1Btns) = ComputePreviewForSlotNoLock(0);
+            var (p2Move, p2Btns) = ComputePreviewForSlotNoLock(1);
+            return new DualPreviewActivity(
+                p1Move,
+                p1Btns,
+                now - _previewMouseMoveTick[0] <= 260,
+                p2Move,
+                p2Btns,
+                now - _previewMouseMoveTick[1] <= 260);
         }
     }
 
-    private void RegisterRawMouse(IntPtr hwnd)
+    public void ClearPreviewState()
     {
-        if (hwnd == IntPtr.Zero) return;
-
-        var devices = new[]
+        lock (_previewLock)
         {
-            new NativeMethods.RAWINPUTDEVICE
-            {
-                usUsagePage = 0x01,
-                usUsage = 0x02,
-                dwFlags = NativeMethods.RIDEV_INPUTSINK,
-                hwndTarget = hwnd
-            }
-        };
+            _previewKeys[0].Clear();
+            _previewKeys[1].Clear();
+            _previewMouseButtons[0] = GamepadButtons.None;
+            _previewMouseButtons[1] = GamepadButtons.None;
+            _previewMouseMoveTick[0] = 0;
+            _previewMouseMoveTick[1] = 0;
+        }
+    }
 
-        _rawInputRegistered = NativeMethods.RegisterRawInputDevices(
-            devices,
-            (uint)devices.Length,
-            (uint)Marshal.SizeOf<NativeMethods.RAWINPUTDEVICE>());
+    private (MoveDirections Move, GamepadButtons Buttons) ComputePreviewForSlotNoLock(int idx)
+    {
+        MoveDirections move = MoveDirections.None;
+        GamepadButtons btns = _previewMouseButtons[idx];
+        foreach (var k in _previewKeys[idx])
+        {
+            if (DualPlayerRouter.TryMapDualGameplayKey(k, out var kd, out var kb))
+            {
+                move |= kd;
+                btns |= kb;
+            }
+        }
+        return (move, btns);
+    }
+
+    private void OnRawDevicesChanged(IReadOnlyList<RawDeviceInfo> devices)
+    {
+        var newlyDisconnected = _binder.UpdateConnectedDevices(devices);
+        var snap = _binder.GetSnapshot();
+        _router.SetDualDeviceStatus(snap.AllReady, snap.SummaryText);
+
+        if (_router.IsDualKbmMode && newlyDisconnected.Count > 0)
+        {
+            _hasAnchor = false;
+            ClearPreviewState();
+            string names = string.Join("、", newlyDisconnected.Select(DualDeviceBinder.SlotDisplayName));
+            string msg = $"检测到绑定设备断开：{names}，已立即归零双柄并暂停接管（不会自动换绑，请插回原设备或重新配对）。";
+            _router.OnDualDeviceDisconnected(msg);
+            _lastDiagnostic = msg;
+        }
+
+        DualBindingChanged?.Invoke(snap);
+    }
+
+    private void OnRawKeyboardPacket(RawKeyboardPacket pkt)
+    {
+        // 1. 显式配对期间：仅识别设备，绝不向手柄发动作
+        if (_binder.IsPairing)
+        {
+            if (pkt.IsDown)
+            {
+                var fb = _binder.HandlePairingKeyDown(pkt.Device, pkt.Key);
+                PairingFeedbackReceived?.Invoke(fb);
+                SyncDualBindingState();
+            }
+            return;
+        }
+
+        // 2. 非双人模式：单人模式继续使用 WH_KEYBOARD_LL
+        if (!_router.IsDualKbmMode) return;
+
+        if (!_binder.TryResolveKeyboardSlot(pkt.Device.Handle, pkt.Device.DeviceId, out var slot))
+            return;
+
+        // 3. 目标游戏前台接管期：严格按设备槽位独立路由
+        if (ShouldInterceptGameplayInputs() && !_leftAltTempFreeMouse)
+        {
+            Interlocked.Increment(ref _dualRawKeyboardPackets);
+            _router.SetDualKey(slot, pkt.Key, pkt.IsDown);
+            if (pkt.IsDown && DualPlayerRouter.TryMapDualGameplayKey(pkt.Key, out _, out _))
+            {
+                _lastDiagnostic = $"[{_cachedFgProcessName}] 双人独立接管中 · {(slot == PlayerSlot.Player1 ? "P1" : "P2")} 键盘输入已路由";
+            }
+            return;
+        }
+
+        // 4. 非接管态：仅在松键时解除“待松开”集合，不记录原始键入
+        if (!pkt.IsDown)
+        {
+            _router.NotifyDualKeyReleasedWhileInactive(slot, pkt.Key);
+        }
+
+        // 5. 仅当本工具位于「双人键鼠」页前台时刷新槽位活动预览（只映射游戏方向/按钮，不记录文本）
+        if (IsDualPreviewEnabled && IsOwnAppForeground())
+        {
+            if (DualPlayerRouter.TryMapDualGameplayKey(pkt.Key, out _, out _))
+            {
+                int idx = (int)slot;
+                lock (_previewLock)
+                {
+                    if (pkt.IsDown) _previewKeys[idx].Add(pkt.Key);
+                    else _previewKeys[idx].Remove(pkt.Key);
+                }
+            }
+        }
+    }
+
+    private void OnRawMousePacket(RawMousePacket pkt)
+    {
+        // 1. 显式配对期间：左键点击用于绑定鼠标，不向手柄发动作
+        if (_binder.IsPairing)
+        {
+            if ((pkt.ButtonFlags & NativeMethods.RI_MOUSE_LEFT_BUTTON_DOWN) != 0)
+            {
+                if (ShouldIgnorePairingMouseClick?.Invoke() == true)
+                    return;
+
+                var fb = _binder.HandlePairingMouseLeftDown(pkt.Device);
+                PairingFeedbackReceived?.Invoke(fb);
+                SyncDualBindingState();
+            }
+            return;
+        }
+
+        // 2. 单人模式：保留原有非锁光标 Raw Input 位移兜底路径
+        if (!_router.IsDualKbmMode)
+        {
+            if (!ShouldInterceptGameplayInputs() || _leftAltTempFreeMouse) return;
+            if (_router.Settings.LockCursorInGame) return;
+            if (!pkt.IsRelative) return;
+
+            if (pkt.DeltaX != 0 || pkt.DeltaY != 0)
+            {
+                _router.AddMouseDelta(pkt.DeltaX, pkt.DeltaY);
+            }
+            return;
+        }
+
+        // 3. 双人模式：严格按物理鼠标绑定槽位分别累计位移与按键（不走合并 AnyMouse）
+        if (!_binder.TryResolveMouseSlot(pkt.Device.Handle, pkt.Device.DeviceId, out var slot))
+            return;
+
+        bool activeGameplay = ShouldInterceptGameplayInputs() && !_leftAltTempFreeMouse;
+        if (activeGameplay)
+        {
+            Interlocked.Increment(ref _dualRawMousePackets);
+            if (pkt.IsRelative && (pkt.DeltaX != 0 || pkt.DeltaY != 0))
+            {
+                _router.AddDualMouseDelta(slot, pkt.DeltaX, pkt.DeltaY);
+            }
+
+            ApplyDualMouseButtonFlags(slot, pkt.ButtonFlags, activeGameplay: true);
+            return;
+        }
+
+        // 非接管态：仅在松键时清除 wait-release 守卫
+        ApplyDualMouseButtonFlags(slot, pkt.ButtonFlags, activeGameplay: false);
+
+        // 本工具「双人键鼠」页前台时的实时预览
+        if (IsDualPreviewEnabled && IsOwnAppForeground())
+        {
+            int idx = (int)slot;
+            lock (_previewLock)
+            {
+                if (pkt.IsRelative && (Math.Abs(pkt.DeltaX) >= 2 || Math.Abs(pkt.DeltaY) >= 2))
+                    _previewMouseMoveTick[idx] = Environment.TickCount64;
+
+                ApplyPreviewMouseButtonFlagsNoLock(idx, pkt.ButtonFlags);
+            }
+        }
+    }
+
+    private void ApplyDualMouseButtonFlags(PlayerSlot slot, ushort flags, bool activeGameplay)
+    {
+        if (flags == 0) return;
+
+        if ((flags & NativeMethods.RI_MOUSE_LEFT_BUTTON_DOWN) != 0 && activeGameplay)
+            _router.SetDualMouseButton(slot, GamepadButtons.RightTrigger, true);
+        if ((flags & NativeMethods.RI_MOUSE_LEFT_BUTTON_UP) != 0)
+        {
+            if (activeGameplay) _router.SetDualMouseButton(slot, GamepadButtons.RightTrigger, false);
+            else _router.NotifyDualMouseButtonReleasedWhileInactive(slot, GamepadButtons.RightTrigger);
+        }
+
+        if ((flags & NativeMethods.RI_MOUSE_RIGHT_BUTTON_DOWN) != 0 && activeGameplay)
+            _router.SetDualMouseButton(slot, GamepadButtons.LeftTrigger, true);
+        if ((flags & NativeMethods.RI_MOUSE_RIGHT_BUTTON_UP) != 0)
+        {
+            if (activeGameplay) _router.SetDualMouseButton(slot, GamepadButtons.LeftTrigger, false);
+            else _router.NotifyDualMouseButtonReleasedWhileInactive(slot, GamepadButtons.LeftTrigger);
+        }
+
+        if ((flags & NativeMethods.RI_MOUSE_MIDDLE_BUTTON_DOWN) != 0 && activeGameplay)
+            _router.SetDualMouseButton(slot, GamepadButtons.RightThumb, true);
+        if ((flags & NativeMethods.RI_MOUSE_MIDDLE_BUTTON_UP) != 0)
+        {
+            if (activeGameplay) _router.SetDualMouseButton(slot, GamepadButtons.RightThumb, false);
+            else _router.NotifyDualMouseButtonReleasedWhileInactive(slot, GamepadButtons.RightThumb);
+        }
+    }
+
+    private void ApplyPreviewMouseButtonFlagsNoLock(int idx, ushort flags)
+    {
+        if ((flags & NativeMethods.RI_MOUSE_LEFT_BUTTON_DOWN) != 0) _previewMouseButtons[idx] |= GamepadButtons.RightTrigger;
+        if ((flags & NativeMethods.RI_MOUSE_LEFT_BUTTON_UP) != 0) _previewMouseButtons[idx] &= ~GamepadButtons.RightTrigger;
+        if ((flags & NativeMethods.RI_MOUSE_RIGHT_BUTTON_DOWN) != 0) _previewMouseButtons[idx] |= GamepadButtons.LeftTrigger;
+        if ((flags & NativeMethods.RI_MOUSE_RIGHT_BUTTON_UP) != 0) _previewMouseButtons[idx] &= ~GamepadButtons.LeftTrigger;
+        if ((flags & NativeMethods.RI_MOUSE_MIDDLE_BUTTON_DOWN) != 0) _previewMouseButtons[idx] |= GamepadButtons.RightThumb;
+        if ((flags & NativeMethods.RI_MOUSE_MIDDLE_BUTTON_UP) != 0) _previewMouseButtons[idx] &= ~GamepadButtons.RightThumb;
     }
 
     private bool IsOwnAppForeground()
@@ -198,6 +533,11 @@ public sealed class GlobalInputInterceptor : IDisposable
         GetForegroundProcessInfo(out uint pid, out string procName);
         if (pid == 0 || pid == _ownProcessId)
         {
+            if (_lastFocusedMatched)
+            {
+                _lastFocusedMatched = false;
+                _hasAnchor = false;
+            }
             _router.SetGameWindowFocused(false);
             return false;
         }
@@ -218,8 +558,72 @@ public sealed class GlobalInputInterceptor : IDisposable
             }
         }
 
+        if (matched && !_lastFocusedMatched && _router.IsDualKbmMode && _router.IsCapturing)
+        {
+            MarkCurrentlyHeldDualInputsWaitRelease();
+        }
+        else if (!matched && _lastFocusedMatched)
+        {
+            _hasAnchor = false;
+        }
+
+        _lastFocusedMatched = matched;
         _router.SetGameWindowFocused(matched);
-        return _router.IsCapturing && matched;
+        return _router.IsCapturing && matched && !_binder.IsPairing;
+    }
+
+    private void MarkCurrentlyHeldDualInputsWaitRelease()
+    {
+        var heldKeys = new List<ScanKey>(4);
+        foreach (var (vk, key) in MappedDualKeyboardVks)
+        {
+            if ((NativeMethods.GetAsyncKeyState(vk) & 0x8000) != 0)
+                heldKeys.Add(key);
+        }
+
+        GamepadButtons heldMouse = GamepadButtons.None;
+        if ((NativeMethods.GetAsyncKeyState(0x01) & 0x8000) != 0) heldMouse |= GamepadButtons.RightTrigger;
+        if ((NativeMethods.GetAsyncKeyState(0x02) & 0x8000) != 0) heldMouse |= GamepadButtons.LeftTrigger;
+        if ((NativeMethods.GetAsyncKeyState(0x04) & 0x8000) != 0) heldMouse |= GamepadButtons.RightThumb;
+
+        if (heldKeys.Count > 0 || heldMouse != GamepadButtons.None)
+        {
+            _router.MarkDualInputsWaitRelease(heldKeys, heldMouse);
+        }
+    }
+
+    private void TriggerToggleCapturing()
+    {
+        if (_binder.IsPairing)
+        {
+            _binder.CancelPairing();
+            SyncDualBindingState();
+        }
+
+        if (_router.IsDualKbmMode && !_router.IsCapturing)
+        {
+            MarkCurrentlyHeldDualInputsWaitRelease();
+        }
+
+        bool nowOn = _router.ToggleCapturing();
+        _hasAnchor = false;
+        if (nowOn && !IsOwnAppForeground() && _router.Settings.LockCursorInGame)
+        {
+            RecenterCursor();
+        }
+
+        if (_router.IsDualKbmMode)
+        {
+            _lastDiagnostic = nowOn
+                ? "F12：双人双键鼠接管已开启（P1/P2 独立双柄）"
+                : "F12：双人双键鼠已暂停，恢复自由鼠标";
+        }
+        else
+        {
+            _lastDiagnostic = nowOn
+                ? "F12：已开启键鼠接管（战斗/选人态）"
+                : "F12：已切回菜单自由鼠标态";
+        }
     }
 
     private void UpdateAnchorCenter()
@@ -252,7 +656,7 @@ public sealed class GlobalInputInterceptor : IDisposable
         uint vk = info.vkCode;
         var key = new ScanKey(sc, isExtended);
 
-        // 左 Alt：按住临时释放自由鼠标，松开自动恢复（方便随时点游戏菜单）
+        // 左 Alt：按住临时释放自由鼠标，松开自动恢复
         if (key == ScanKey.LeftAlt || vk == 0xA4)
         {
             _leftAltTempFreeMouse = isDown;
@@ -267,18 +671,12 @@ public sealed class GlobalInputInterceptor : IDisposable
             return (IntPtr)1;
         }
 
-        // 全局热键 F12：切换总接管开关（随时有效，无论哪个窗口在前台）
+        // 全局热键 F12：切换总接管开关（随时有效）
         if (key == ScanKey.F12 || vk == 0x7B)
         {
             if (HandleOneShotHotkey(0x7B, isDown))
             {
-                bool nowOn = _router.ToggleCapturing();
-                _hasAnchor = false;
-                if (nowOn && !IsOwnAppForeground() && _router.Settings.LockCursorInGame)
-                {
-                    RecenterCursor();
-                }
-                _lastDiagnostic = nowOn ? "F12：已开启键鼠接管（战斗/选人态）" : "F12：已切回菜单自由鼠标态";
+                TriggerToggleCapturing();
             }
             return (IntPtr)1;
         }
@@ -297,7 +695,7 @@ public sealed class GlobalInputInterceptor : IDisposable
         if (altDown && (key == ScanKey.Tab || vk == 0x09 || key == ScanKey.Esc || vk == 0x1B))
             return NativeMethods.CallNextHookEx(_keyboardHook, nCode, wParam, lParam);
 
-        // Esc 放行给游戏打开/关闭暂停菜单；若当前处于接管态且开启“按 Esc 自动释放鼠标”，自动切回自由鼠标方便选章节/设置
+        // Esc 放行给游戏打开/关闭暂停菜单；若处于接管态且开启“Esc 自动松鼠标”，自动暂停接管
         if (key == ScanKey.Esc || vk == 0x1B)
         {
             if (isDown && ShouldInterceptGameplayInputs() && _router.Settings.AutoReleaseMouseOnEsc)
@@ -309,13 +707,23 @@ public sealed class GlobalInputInterceptor : IDisposable
             return NativeMethods.CallNextHookEx(_keyboardHook, nCode, wParam, lParam);
         }
 
+        // 双人双键鼠模式：
+        // - 停用全部单人热键（Tab/C/~/R/F2/F3）与副手映射；
+        // - 必须透传普通键盘事件，因为 Windows 中 WH_KEYBOARD_LL 返回 1 会在 WM_INPUT 生成前阻断事件，
+        //   导致本工具自身丢失 Raw Input 键盘设备来源（hDevice）。所有玩家键盘路由由 OnRawKeyboardPacket 完成。
+        if (_router.IsDualKbmMode || _binder.IsPairing)
+        {
+            return NativeMethods.CallNextHookEx(_keyboardHook, nCode, wParam, lParam);
+        }
+
         if (!ShouldInterceptGameplayInputs())
         {
             _hasAnchor = false;
             return NativeMethods.CallNextHookEx(_keyboardHook, nCode, wParam, lParam);
         }
 
-        // 角色切换与模式控制键（ScanCode + VKCode 双保险）
+        // ==================== 以下为原有单人切控模式逻辑（保持行为不变） ====================
+
         if (key == ScanKey.Tab || vk == 0x09)
         {
             if (HandleOneShotHotkey(0x09, isDown))
@@ -376,7 +784,6 @@ public sealed class GlobalInputInterceptor : IDisposable
             return (IntPtr)1;
         }
 
-        // 主手移动 (WASD，ScanCode + VKCode 双保险)
         if (TryMapPrimaryMove(key, vk, out var primaryDir, out var moveName))
         {
             _router.SetPrimaryMove(primaryDir, isDown);
@@ -385,7 +792,6 @@ public sealed class GlobalInputInterceptor : IDisposable
             return (IntPtr)1;
         }
 
-        // 主手动作按键（ScanCode + VKCode 双保险）
         if (TryMapPrimaryButton(key, vk, out var primaryBtn, out var btnName))
         {
             _router.SetPrimaryButton(primaryBtn, isDown);
@@ -394,7 +800,6 @@ public sealed class GlobalInputInterceptor : IDisposable
             return (IntPtr)1;
         }
 
-        // 副手微操（方向键 + 右侧功能键 + 小键盘，始终作用于另一名角色，硬件扫描码精准区分 NumLock）
         if (_router.Settings.EnableSecondaryMicroControl)
         {
             if (TryMapSecondaryMove(key, out var secDir))
@@ -428,14 +833,31 @@ public sealed class GlobalInputInterceptor : IDisposable
         if ((info.flags & NativeMethods.LLMHF_INJECTED) != 0)
             return NativeMethods.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
 
-        // 按住左 Alt 时临时完全放行鼠标，方便在游戏内随时点击界面
+        int msg = wParam.ToInt32();
+
+        // 配对期间完全放行鼠标给桌面与本界面
+        if (_binder.IsPairing)
+        {
+            _hasAnchor = false;
+            return NativeMethods.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
+        }
+
+        // 双人双键鼠模式：
+        // - 停用旧的合并光标位移上报与鼠标侧键切人快捷操作；
+        // - 接管期间由 WH_MOUSE_LL 阻断传统移动（锁光标）与传统点击，同时 Raw Input 仍持续按物理鼠标上报位移和按键。
+        if (_router.IsDualKbmMode)
+        {
+            return HandleDualMouseHook(nCode, wParam, lParam, msg, info);
+        }
+
+        // ==================== 以下为原有单人切控模式逻辑（保持行为不变） ====================
+
         if (_leftAltTempFreeMouse || !ShouldInterceptGameplayInputs())
         {
             _hasAnchor = false;
             return NativeMethods.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
         }
 
-        int msg = wParam.ToInt32();
         var settings = _router.Settings;
 
         switch (msg)
@@ -523,6 +945,95 @@ public sealed class GlobalInputInterceptor : IDisposable
         return NativeMethods.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
     }
 
+    private IntPtr HandleDualMouseHook(int nCode, IntPtr wParam, IntPtr lParam, int msg, NativeMethods.MSLLHOOKSTRUCT info)
+    {
+        bool activeIntercept = !_leftAltTempFreeMouse && ShouldInterceptGameplayInputs();
+        if (!activeIntercept)
+            _hasAnchor = false;
+
+        if (msg == NativeMethods.WM_MOUSEMOVE)
+        {
+            if (activeIntercept && _router.Settings.LockCursorInGame)
+            {
+                if (!_hasAnchor)
+                {
+                    RecenterCursor();
+                }
+                else if (NativeMethods.GetCursorPos(out var cur))
+                {
+                    var bounds = Screen.PrimaryScreen?.Bounds ?? new Rectangle(0, 0, 1920, 1080);
+                    bool nearEdge = cur.X < bounds.Left + 80 || cur.X > bounds.Right - 80
+                                 || cur.Y < bounds.Top + 80 || cur.Y > bounds.Bottom - 80;
+                    if (nearEdge && Environment.TickCount64 - _lastRecenterTick > 150)
+                        RecenterCursor();
+                }
+
+                Interlocked.Increment(ref _dualHookMouseBlocked);
+                return (IntPtr)1;
+            }
+            return NativeMethods.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
+        }
+
+        if (TryDecodeMouseHookButton(msg, info.mouseData, out int bit, out bool isDown))
+        {
+            int mask = 1 << bit;
+            if (isDown)
+            {
+                if (activeIntercept)
+                {
+                    _passedMouseButtonsMask &= ~mask;
+                    Interlocked.Increment(ref _dualHookMouseBlocked);
+                    return (IntPtr)1;
+                }
+
+                _passedMouseButtonsMask |= mask;
+                return NativeMethods.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
+            }
+            else
+            {
+                // 若按下时放行给了桌面，则松开也必须放行，防止桌面按钮卡死
+                if ((_passedMouseButtonsMask & mask) != 0)
+                {
+                    _passedMouseButtonsMask &= ~mask;
+                    return NativeMethods.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
+                }
+
+                if (activeIntercept)
+                {
+                    Interlocked.Increment(ref _dualHookMouseBlocked);
+                    return (IntPtr)1;
+                }
+            }
+        }
+
+        return NativeMethods.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
+    }
+
+    private static bool TryDecodeMouseHookButton(int msg, uint mouseData, out int bit, out bool isDown)
+    {
+        switch (msg)
+        {
+            case NativeMethods.WM_LBUTTONDOWN: bit = 0; isDown = true; return true;
+            case NativeMethods.WM_LBUTTONUP: bit = 0; isDown = false; return true;
+            case NativeMethods.WM_RBUTTONDOWN: bit = 1; isDown = true; return true;
+            case NativeMethods.WM_RBUTTONUP: bit = 1; isDown = false; return true;
+            case NativeMethods.WM_MBUTTONDOWN: bit = 2; isDown = true; return true;
+            case NativeMethods.WM_MBUTTONUP: bit = 2; isDown = false; return true;
+            case NativeMethods.WM_XBUTTONDOWN:
+                bit = ((mouseData >> 16) & 0xFFFF) == NativeMethods.XBUTTON2 ? 4 : 3;
+                isDown = true;
+                return true;
+            case NativeMethods.WM_XBUTTONUP:
+                bit = ((mouseData >> 16) & 0xFFFF) == NativeMethods.XBUTTON2 ? 4 : 3;
+                isDown = false;
+                return true;
+            default:
+                bit = 0;
+                isDown = false;
+                return false;
+        }
+    }
+
     private void RecenterCursor()
     {
         UpdateAnchorCenter();
@@ -596,6 +1107,10 @@ public sealed class GlobalInputInterceptor : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        _rawDevices.DevicesChanged -= OnRawDevicesChanged;
+        _rawDevices.KeyboardInputReceived -= OnRawKeyboardPacket;
+        _rawDevices.MouseInputReceived -= OnRawMousePacket;
         Uninstall();
+        _rawDevices.Dispose();
     }
 }

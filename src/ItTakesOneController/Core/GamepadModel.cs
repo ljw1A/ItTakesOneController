@@ -1,3 +1,5 @@
+using ItTakesOneController.Config;
+
 namespace ItTakesOneController.Core;
 
 public enum PlayerSlot
@@ -109,4 +111,8 @@ public sealed record RouterTelemetrySnapshot(
     GamepadState Player1State,
     GamepadState Player2State,
     PlayerLockSnapshot Player1Locks,
-    PlayerLockSnapshot Player2Locks);
+    PlayerLockSnapshot Player2Locks,
+    OperatingMode OperatingMode = OperatingMode.SinglePlayerSwitch,
+    bool DualKbmDevicesReady = false,
+    bool DualKbmWaitingRelease = false,
+    string DualKbmStatusText = "");

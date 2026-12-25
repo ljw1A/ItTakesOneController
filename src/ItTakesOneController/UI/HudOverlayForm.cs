@@ -1,5 +1,6 @@
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
+using ItTakesOneController.Config;
 using ItTakesOneController.Core;
 using ItTakesOneController.Input;
 
@@ -115,7 +116,11 @@ public sealed class HudOverlayForm : Form
             && Math.Abs(_snapshot.FollowDistanceMeters - snapshot.FollowDistanceMeters) < 0.01
             && (int)Math.Round(_snapshot.CurrentCharacterDistanceMeters * 10) == (int)Math.Round(snapshot.CurrentCharacterDistanceMeters * 10)
             && _snapshot.Player1Locks == snapshot.Player1Locks
-            && _snapshot.Player2Locks == snapshot.Player2Locks)
+            && _snapshot.Player2Locks == snapshot.Player2Locks
+            && _snapshot.OperatingMode == snapshot.OperatingMode
+            && _snapshot.DualKbmDevicesReady == snapshot.DualKbmDevicesReady
+            && _snapshot.DualKbmWaitingRelease == snapshot.DualKbmWaitingRelease
+            && _snapshot.DualKbmStatusText == snapshot.DualKbmStatusText)
         {
             return;
         }
@@ -151,8 +156,67 @@ public sealed class HudOverlayForm : Form
         RichSegment[] subSegments;
 
         bool summonEnabled = snap?.SummonEnabled == true;
+        bool isDualKbm = snap?.OperatingMode == OperatingMode.DualKbm;
 
-        if (snap is null || !snap.IsCapturing)
+        if (isDualKbm)
+        {
+            if (snap is null || !snap.DualKbmDevicesReady)
+            {
+                accent = UiTheme.AmberWarn;
+                mainText = "双人待配对";
+                subSegments =
+                [
+                    new("请在「双人键鼠」页完成四设备识别或插回断开设备", UiTheme.AmberText, false)
+                ];
+            }
+            else if (!snap.IsCapturing)
+            {
+                accent = UiTheme.SuccessGreen;
+                mainText = "双人自由态";
+                subSegments =
+                [
+                    new("四设备就绪 · 进「选择角色」后按 ", UiTheme.TextSecondary, false),
+                    new("F12", UiTheme.TextPrimary, true),
+                    new(" 开启双柄独立接管", UiTheme.TextSecondary, false)
+                ];
+            }
+            else if (!snap.IsGameWindowFocused)
+            {
+                accent = UiTheme.TextSecondary;
+                mainText = "双人等游戏";
+                subSegments =
+                [
+                    new("切入游戏自动接管  ·  ", UiTheme.TextSecondary, false),
+                    new("F12", UiTheme.TextPrimary, true),
+                    new(" 松鼠  ·  ", UiTheme.TextSecondary, false),
+                    new("F10", UiTheme.TextPrimary, true),
+                    new(" 隐藏", UiTheme.TextSecondary, false)
+                ];
+            }
+            else
+            {
+                accent = FollowCyan;
+                mainText = "双人键鼠";
+                subSegments = snap.DualKbmWaitingRelease
+                    ? [
+                        new("等待松开按键恢复  ·  ", UiTheme.AmberText, true),
+                        new("Alt", UiTheme.TextPrimary, true),
+                        new(" 松鼠  ·  ", UiTheme.TextSecondary, false),
+                        new("F12", UiTheme.TextPrimary, true),
+                        new(" 暂停", UiTheme.TextSecondary, false)
+                      ]
+                    : [
+                        new("P1+P2 双柄独立  ·  ", UiTheme.TextSecondary, false),
+                        new("Alt", UiTheme.TextPrimary, true),
+                        new(" 临时松鼠  ·  ", UiTheme.TextSecondary, false),
+                        new("Esc", UiTheme.TextPrimary, true),
+                        new(" 菜单  ·  ", UiTheme.TextSecondary, false),
+                        new("F12", UiTheme.TextPrimary, true),
+                        new(" 暂停", UiTheme.TextSecondary, false)
+                      ];
+            }
+        }
+        else if (snap is null || !snap.IsCapturing)
         {
             accent = UiTheme.SuccessGreen;
             mainText = "自由鼠标";
@@ -277,7 +341,7 @@ public sealed class HudOverlayForm : Form
         float nextX = pillRect.Right + 12f * s;
         float availW = Math.Max(40f * s, Width - nextX - padX);
 
-        bool followActive = snap is not null && snap.IsCapturing && snap.IsFollowEnabled && snap.Mode != ControlMode.SyncBoth;
+        bool followActive = !isDualKbm && snap is not null && snap.IsCapturing && snap.IsFollowEnabled && snap.Mode != ControlMode.SyncBoth;
         var statusTags = new List<string>(3);
         bool hasLocks = false;
 
@@ -306,7 +370,7 @@ public sealed class HudOverlayForm : Form
             }
         }
 
-        if (snap is not null && snap.IsCapturing)
+        if (!isDualKbm && snap is not null && snap.IsCapturing)
         {
             if (snap.Player1Locks.HasAnyLock)
             {

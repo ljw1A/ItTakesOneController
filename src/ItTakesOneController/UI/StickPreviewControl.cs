@@ -11,6 +11,7 @@ public sealed class StickPreviewControl : Control
 {
     private string _title = "P1 科迪";
     private string _subTitle = "手柄 #1";
+    private string _idleHintText = "点击卡片切换至此角色 · 按 C 可锁键切人";
     private Color _accentColor = UiTheme.CodyBlue;
     private bool _isActive;
     private bool _isFollowing;
@@ -29,11 +30,16 @@ public sealed class StickPreviewControl : Control
         Cursor = Cursors.Hand;
     }
 
-    public void Configure(string title, Color accentColor, string subTitle = "")
+    public void Configure(string title, Color accentColor, string subTitle = "", string? idleHintText = null)
     {
+        string nextHint = idleHintText ?? "点击卡片切换至此角色 · 按 C 可锁键切人";
+        if (_title == title && _accentColor == accentColor && _subTitle == subTitle && _idleHintText == nextHint)
+            return;
+
         _title = title;
         _accentColor = accentColor;
         _subTitle = subTitle;
+        _idleHintText = nextHint;
         Invalidate();
     }
 
@@ -205,7 +211,7 @@ public sealed class StickPreviewControl : Control
 
             using var idleBrush = new SolidBrush(UiTheme.TextMuted);
             var textRect = new RectangleF(lockRect.X + 10f * s, lockRect.Y, lockRect.Width - 20f * s, lockRect.Height);
-            g.DrawString("点击卡片切换至此角色 · 按 C 可锁键切人", labelFont, idleBrush, textRect, sfNear);
+            g.DrawString(_idleHintText, labelFont, idleBrush, textRect, sfNear);
         }
     }
 
