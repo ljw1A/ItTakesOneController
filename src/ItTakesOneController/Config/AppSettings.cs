@@ -1,0 +1,132 @@
+using System.Text.Json;
+
+namespace ItTakesOneController.Config;
+
+public sealed class AppSettings
+{
+    /// <summary>鼠标转右摇杆基础灵敏度（默认 1.0，范围 0.2 ~ 3.5）</summary>
+    public double MouseSensitivity { get; set; } = 1.15;
+
+    /// <summary>按住瞄准键（右键 LT）时的灵敏度倍率（默认 0.65）</summary>
+    public double AimSensitivityMultiplier { get; set; } = 0.65;
+
+    /// <summary>游戏内右摇杆反死区补偿（0.0 ~ 0.35，默认 0.18）</summary>
+    public double AntiDeadzone { get; set; } = 0.18;
+
+    /// <summary>响应曲线指数（1.0 为线性，越小微操越敏捷，越大中心越稳，默认 0.85）</summary>
+    public double ResponseExponent { get; set; } = 0.85;
+
+    /// <summary>鼠标速度平滑系数（0.15 ~ 0.85，越高跟手越快，越低越平滑，默认 0.55）</summary>
+    public double MouseSmoothing { get; set; } = 0.55;
+
+    /// <summary>Y 轴视角反转</summary>
+    public bool InvertY { get; set; } = false;
+
+    /// <summary>接管且切到游戏窗口时锚定光标，防止误点任务栏/副屏及撞边</summary>
+    public bool LockCursorInGame { get; set; } = true;
+
+    /// <summary>启动时默认先暂停接管（推荐：方便进游戏后先用鼠标选章节和关卡，到位后按 F12 开玩）</summary>
+    public bool StartInMenuFreeMode { get; set; } = true;
+
+    /// <summary>在游戏中按 Esc 打开暂停菜单时，自动切回自由鼠标模式</summary>
+    public bool AutoReleaseMouseOnEsc { get; set; } = true;
+
+    /// <summary>HUD 浮窗中显示 Xbox 手柄↔键盘 极简按键对照提示</summary>
+    public bool ShowHudKeyHints { get; set; } = true;
+
+    /// <summary>延迟镜像跟跑的延迟时间（秒，范围 0.2 ~ 1.5，默认 0.55）</summary>
+    public double DelayedFollowSeconds { get; set; } = 0.55;
+
+    /// <summary>连发锁键（Turbo Lock）每秒触发次数（Hz，范围 5 ~ 20，默认 14）</summary>
+    public double TurboFrequencyHz { get; set; } = 14.0;
+
+    /// <summary>切换角色/模式/锁键时播放轻提示音</summary>
+    public bool EnableSoundFeedback { get; set; } = true;
+
+    /// <summary>显示游戏内置顶透明 HUD 浮窗</summary>
+    public bool ShowHudOverlay { get; set; } = true;
+
+    /// <summary>启用方向键/小键盘副控微操（始终控制另一名角色）</summary>
+    public bool EnableSecondaryMicroControl { get; set; } = true;
+
+    /// <summary>仅在前台窗口为目标游戏进程时接管键鼠（强烈推荐，切出游戏自动恢复正常键鼠不误锁）</summary>
+    public bool OnlyTargetGameWindow { get; set; } = true;
+
+    /// <summary>目标游戏进程名关键词（默认 ItTakesTwo，不区分大小写，逗号分隔多个）</summary>
+    public string TargetProcessFilter { get; set; } = "ItTakesTwo";
+
+    /// <summary>HUD 浮窗位置 X（-1 表示自动顶部居中）</summary>
+    public int HudX { get; set; } = -1;
+
+    /// <summary>HUD 浮窗位置 Y（-1 表示自动顶部居中）</summary>
+    public int HudY { get; set; } = 18;
+
+    /// <summary>鼠标侧键 1 (XButton1) 是否作为瞬切角色键</summary>
+    public bool SideButton1SwitchesPlayer { get; set; } = true;
+
+    /// <summary>鼠标侧键 2 (XButton2) 是否作为锁键并切人键</summary>
+    public bool SideButton2LocksAndSwitches { get; set; } = true;
+
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        WriteIndented = true
+    };
+
+    public static string GetDefaultConfigPath()
+    {
+        var baseDir = AppContext.BaseDirectory;
+        return Path.Combine(baseDir, "config.json");
+    }
+
+    public static AppSettings Load(string? path = null)
+    {
+        path ??= GetDefaultConfigPath();
+        try
+        {
+            if (File.Exists(path))
+            {
+                var json = File.ReadAllText(path);
+                var loaded = JsonSerializer.Deserialize<AppSettings>(json, JsonOptions);
+                if (loaded is not null)
+                {
+                    loaded.Clamp();
+                    return loaded;
+                }
+            }
+        }
+        catch
+        {
+            // 配置损坏时回退默认设置，保证可正常启动
+        }
+
+        return new AppSettings();
+    }
+
+    public void Save(string? path = null)
+    {
+        path ??= GetDefaultConfigPath();
+        Clamp();
+        try
+        {
+            var json = JsonSerializer.Serialize(this, JsonOptions);
+            File.WriteAllText(path, json);
+        }
+        catch
+        {
+            // 忽略只读目录写失败
+        }
+    }
+
+    public void Clamp()
+    {
+        MouseSensitivity = Math.Clamp(MouseSensitivity, 0.2, 3.5);
+        AimSensitivityMultiplier = Math.Clamp(AimSensitivityMultiplier, 0.2, 1.5);
+        AntiDeadzone = Math.Clamp(AntiDeadzone, 0.0, 0.35);
+        ResponseExponent = Math.Clamp(ResponseExponent, 0.4, 2.0);
+        MouseSmoothing = Math.Clamp(MouseSmoothing, 0.15, 0.90);
+        DelayedFollowSeconds = Math.Clamp(DelayedFollowSeconds, 0.20, 1.50);
+        TurboFrequencyHz = Math.Clamp(TurboFrequencyHz, 5.0, 20.0);
+    }
+
+    public AppSettings Clone() => (AppSettings)MemberwiseClone();
+}

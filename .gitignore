@@ -1,0 +1,14 @@
+# .NET 构建与 IDE 临时产物
+bin/
+obj/
+.vs/
+*.user
+*.suo
+*.pdb
+*.cache
+
+# 本地发布目录、运行配置与存档备份
+dist/
+backups/
+config.json
+*.log
