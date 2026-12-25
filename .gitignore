@@ -1,4 +1,4 @@
-# .NET 构建与 IDE 临时产物
+# .NET build and IDE artifacts
 bin/
 obj/
 .vs/
@@ -7,8 +7,10 @@ obj/
 *.pdb
 *.cache
 
-# 本地发布目录、运行配置与存档备份
+# Local publish output, runtime config, and backups
 dist/
+release/
 backups/
 config.json
 *.log
+*.zip

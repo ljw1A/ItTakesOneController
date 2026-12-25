@@ -1,0 +1,104 @@
+name: Build & Publish Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag name (e.g. v1.0.0)'
+        required: true
+        default: 'v1.0.0'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release tag
+        id: meta
+        shell: pwsh
+        run: |
+          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            $tag = "${{ github.event.inputs.tag }}"
+          } else {
+            $tag = "${{ github.ref_name }}"
+          }
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Restore & run unit tests
+        run: |
+          dotnet restore ItTakesOneController.sln
+          dotnet test ItTakesOneController.sln -c Release --no-restore --filter "Category!=Hardware"
+
+      - name: Publish Portable (Self-Contained, no .NET runtime required)
+        run: >
+          dotnet publish src/ItTakesOneController/ItTakesOneController.csproj
+          -c Release -r win-x64 --self-contained true
+          -p:PublishSingleFile=true
+          -p:EnableCompressionInSingleFile=true
+          -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:DebugType=none -p:DebugSymbols=false
+          -p:Deterministic=true
+          -o publish/portable
+
+      - name: Publish Lite (Framework-Dependent, requires .NET 10 Desktop Runtime)
+        run: >
+          dotnet publish src/ItTakesOneController/ItTakesOneController.csproj
+          -c Release -r win-x64 --self-contained false
+          -p:PublishSingleFile=true
+          -p:DebugType=none -p:DebugSymbols=false
+          -p:Deterministic=true
+          -o publish/lite
+
+      - name: Package release ZIP archives & checksums
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          New-Item -ItemType Directory -Force -Path release_assets | Out-Null
+
+          foreach ($variant in @('portable', 'lite')) {
+            $stage = "publish/$variant"
+            Copy-Item README.md, LICENSE -Destination $stage -Force
+            Get-ChildItem $stage -Filter '*.pdb' | Remove-Item -Force -ErrorAction SilentlyContinue
+            $zipPath = "release_assets/ItTakesOneController-$tag-win-x64-$variant.zip"
+            Compress-Archive -Path "$stage/*" -DestinationPath $zipPath -Force
+          }
+
+          $hashes = Get-ChildItem release_assets/*.zip | ForEach-Object {
+            $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$h  $($_.Name)"
+          }
+          $hashes | Set-Content -Path release_assets/SHA256SUMS.txt -Encoding utf8
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: "双人成行 · 单人双柄切控器 ${{ steps.meta.outputs.tag }}"
+          generate_release_notes: true
+          body: |
+            ## 下载说明
+
+            - **普通玩家推荐下载 `*-portable.zip`（免装 .NET 环境便携版）**：解压后直接双击 `ItTakesOneController.exe` 即可运行。
+            - 已安装 .NET 10 Desktop Runtime 的用户可下载轻量版 `*-lite.zip`（约 550 KB）。
+
+            > **运行前置条件**：请先安装官方虚拟手柄驱动 [**ViGEmBus**](https://github.com/nefarius/ViGEmBus/releases)（安装后重启电脑即可）。
+            >
+            > 本工具为纯外置绿色程序，不修改《双人成行》游戏本体文件，关闭后即自动拔出虚拟手柄并恢复系统原状。
+          files: |
+            release_assets/ItTakesOneController-*-win-x64-portable.zip
+            release_assets/ItTakesOneController-*-win-x64-lite.zip
+            release_assets/SHA256SUMS.txt

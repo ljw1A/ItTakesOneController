@@ -241,6 +241,7 @@ public sealed class CoreEngineTests
     }
 
     [Fact]
+    [Trait("Category", "Hardware")]
     public void LiveViGEmBus_SmokeTest_ConnectsTwoVirtualXbox360Pads()
     {
         using var manager = new ViGEmGamepadManager();
