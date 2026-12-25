@@ -8,6 +8,7 @@ public interface IVirtualGamepadSink : IDisposable
 {
     bool IsConnected { get; }
     string StatusText { get; }
+    int GetXInputUserIndex(PlayerSlot slot);
     void Connect();
     void Disconnect();
     void SubmitState(PlayerSlot slot, GamepadState state);
@@ -26,6 +27,19 @@ public sealed class ViGEmGamepadManager : IVirtualGamepadSink
 
     public bool IsConnected { get; private set; }
     public string StatusText { get; private set; } = "未连接 ViGEmBus";
+
+    public int GetXInputUserIndex(PlayerSlot slot)
+    {
+        lock (_sync)
+        {
+            var pad = slot == PlayerSlot.Player1 ? _pad1 : _pad2;
+            if (pad is not null && IsConnected)
+            {
+                try { return pad.UserIndex; } catch { }
+            }
+        }
+        return slot == PlayerSlot.Player1 ? 0 : 1;
+    }
 
     public void Connect()
     {

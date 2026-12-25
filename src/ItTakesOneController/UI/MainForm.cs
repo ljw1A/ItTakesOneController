@@ -13,6 +13,7 @@ public sealed class MainForm : Form
 
     private readonly AppSettings _settings;
     private readonly ViGEmGamepadManager _gamepadManager = new();
+    private readonly GameMemoryReader _worldTracker;
     private readonly DualPlayerRouter _router;
     private readonly GlobalInputInterceptor _interceptor;
     private readonly HudOverlayForm _hudForm = new();
@@ -43,8 +44,9 @@ public sealed class MainForm : Form
     private ModernSliderRow _sldAimMult = null!;
     private ModernSliderRow _sldDeadzone = null!;
     private ModernSliderRow _sldSmooth = null!;
-    private ModernSliderRow _sldFollowDelay = null!;
+    private ModernSliderRow _sldFollowDist = null!;
     private ModernToggleRow _tglInvertY = null!;
+    private ModernToggleRow _tglFollowAutoJump = null!;
 
     private ModernToggleRow _tglOnlyTargetGame = null!;
     private ModernTextBox _txtTargetProcess = null!;
@@ -66,7 +68,8 @@ public sealed class MainForm : Form
     {
         AutoScaleMode = AutoScaleMode.None;
         _settings = AppSettings.Load();
-        _router = new DualPlayerRouter(_gamepadManager, _settings);
+        _worldTracker = new GameMemoryReader(_gamepadManager.GetXInputUserIndex);
+        _router = new DualPlayerRouter(_gamepadManager, _settings, _worldTracker);
         _interceptor = new GlobalInputInterceptor(_router);
 
         InitializeLayout();
@@ -96,6 +99,7 @@ public sealed class MainForm : Form
         try { _hudForm.Close(); } catch { }
         try { _interceptor.Dispose(); } catch { }
         try { _router.Dispose(); } catch { }
+        try { _worldTracker.Dispose(); } catch { }
         try { _gamepadManager.Dispose(); } catch { }
         base.OnFormClosing(e);
     }
@@ -434,7 +438,7 @@ public sealed class MainForm : Form
         _btnFollowMode = new ModernButton
         {
             Dock = DockStyle.Fill,
-            Text = "角色跟随",
+            Text = "贴身跟随",
             HotkeyHint = "F2",
             ShowLeadingDot = false,
             UseElevatedSurface = true,
@@ -442,7 +446,7 @@ public sealed class MainForm : Form
             Margin = new Padding(S(4), 0, S(4), 0)
         };
         _btnFollowMode.Click += (_, _) => _router.ToggleFollowMode();
-        _toolTip.SetToolTip(_btnFollowMode, "另一名角色按你的走位、跳跃、冲刺、抓钩与 3D 视角轨迹延迟跟随（可在手感设置调节延迟秒数）");
+        _toolTip.SetToolTip(_btnFollowMode, "只读 3D 坐标闭环贴身跟随：另一名角色实时紧跟你的位置、自动拐弯与跳障（不修改游戏文件与内存）");
 
         _btnSyncMode = new ModernButton
         {
@@ -593,12 +597,13 @@ public sealed class MainForm : Form
             Dock = DockStyle.Fill,
             BackColor = UiTheme.CardBg,
             ColumnCount = 1,
-            RowCount = 6
+            RowCount = 7
         };
         sensBody.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         for (int i = 0; i < 5; i++)
             sensBody.RowStyles.Add(new RowStyle(SizeType.Percent, 20));
-        sensBody.RowStyles.Add(new RowStyle(SizeType.Absolute, S(44)));
+        sensBody.RowStyles.Add(new RowStyle(SizeType.Absolute, S(38)));
+        sensBody.RowStyles.Add(new RowStyle(SizeType.Absolute, S(42)));
         sensCard.Controls.Add(sensBody);
         btnResetSens.BringToFront();
 
@@ -606,17 +611,20 @@ public sealed class MainForm : Form
         _sldAimMult = MakeSlider("瞄准倍率", "按住右键降敏", 20, 150, 65, v => $"{v / 100.0:F2}x");
         _sldDeadzone = MakeSlider("反死区补偿", "消除摇杆中心死区", 0, 35, 18, v => $"{v}%");
         _sldSmooth = MakeSlider("响应跟手度", "越高越跟手", 15, 90, 55, v => $"{v}%");
-        _sldFollowDelay = MakeSlider("角色跟随延迟", "另一角色滞后复刻时间", 15, 150, 50, v => $"{v / 100.0:F2}s");
-        _sldFollowDelay.AccentColor = FollowCyan;
+        _sldFollowDist = MakeSlider("贴身跟随距离", "闭环停靠目标距离", 80, 300, 120, v => $"{v / 100.0:F2}m");
+        _sldFollowDist.AccentColor = FollowCyan;
 
         sensBody.Controls.Add(_sldSens, 0, 0);
         sensBody.Controls.Add(_sldAimMult, 0, 1);
         sensBody.Controls.Add(_sldDeadzone, 0, 2);
         sensBody.Controls.Add(_sldSmooth, 0, 3);
-        sensBody.Controls.Add(_sldFollowDelay, 0, 4);
+        sensBody.Controls.Add(_sldFollowDist, 0, 4);
 
         _tglInvertY = MakeToggle("反转鼠标视角 Y 轴", "", topDivider: true);
+        _tglFollowAutoJump = MakeToggle("跟随自动跳障碍", "遇台阶高差或卡墙自动跳跃");
+        _tglFollowAutoJump.OnColor = FollowCyan;
         sensBody.Controls.Add(_tglInvertY, 0, 5);
+        sensBody.Controls.Add(_tglFollowAutoJump, 0, 6);
 
         var optCard = CreateSectionCard("运行与防误锁", UiTheme.MayOrange);
         optCard.Margin = new Padding(S(7), 0, 0, 0);
@@ -660,7 +668,7 @@ public sealed class MainForm : Form
         _tglSound = MakeToggle("切控轻提示音", "切人 / 跟随 / 锁键 / 同步反馈");
         _tglSecondary = MakeToggle("副手方向键微操", "方向键与小键盘控制另一名角色");
         _tglSideButtons = MakeToggle("鼠标侧键快捷切人", "侧键1瞬切 · 侧键2锁键切人");
-        _tglFollowCamera = MakeToggle("跟随复刻视角转向", "跟随时同步延迟转头，3D 拐弯顺畅");
+        _tglFollowCamera = MakeToggle("跟随自动转视角", "行进时平滑转动副视角朝向你");
         _tglFollowCamera.OnColor = FollowCyan;
 
         optBody.Controls.Add(_tglLockCursor, 0, 1);
@@ -715,7 +723,7 @@ public sealed class MainForm : Form
         cardControl.Configure("核心切控热键", UiTheme.SyncPurple,
         [
             ("Tab / 侧键1", "瞬切角色 (P1 ↔ P2)"),
-            ("F2", "开关角色跟随 (轨迹复刻)"),
+            ("F2", "开关贴身跟随 (3D坐标闭环)"),
             ("C / 侧键2", "锁键并切人 (保持动作)"),
             ("~ (波浪键)", "开关双人同步 (P1+P2)"),
             ("R", "一键清空全部锁键"),
@@ -852,15 +860,16 @@ public sealed class MainForm : Form
             _sldAimMult.Value = (int)Math.Round(def.AimSensitivityMultiplier * 100);
             _sldDeadzone.Value = (int)Math.Round(def.AntiDeadzone * 100);
             _sldSmooth.Value = (int)Math.Round(def.MouseSmoothing * 100);
-            _sldFollowDelay.Value = (int)Math.Round(def.FollowDelaySeconds * 100);
+            _sldFollowDist.Value = (int)Math.Round(def.FollowDistanceMeters * 100);
             _tglInvertY.Checked = def.InvertY;
+            _tglFollowAutoJump.Checked = def.FollowAutoJump;
         }
         finally
         {
             _loadingSettings = false;
         }
         OnSettingChanged();
-        _lblLastNotice.Text = "已恢复默认视角与跟随参数。";
+        _lblLastNotice.Text = "已恢复默认视角与贴身跟随参数。";
     }
 
     private void ApplySettingsToControls()
@@ -872,8 +881,9 @@ public sealed class MainForm : Form
             _sldAimMult.Value = Math.Clamp((int)Math.Round(_settings.AimSensitivityMultiplier * 100), _sldAimMult.Minimum, _sldAimMult.Maximum);
             _sldDeadzone.Value = Math.Clamp((int)Math.Round(_settings.AntiDeadzone * 100), _sldDeadzone.Minimum, _sldDeadzone.Maximum);
             _sldSmooth.Value = Math.Clamp((int)Math.Round(_settings.MouseSmoothing * 100), _sldSmooth.Minimum, _sldSmooth.Maximum);
-            _sldFollowDelay.Value = Math.Clamp((int)Math.Round(_settings.FollowDelaySeconds * 100), _sldFollowDelay.Minimum, _sldFollowDelay.Maximum);
+            _sldFollowDist.Value = Math.Clamp((int)Math.Round(_settings.FollowDistanceMeters * 100), _sldFollowDist.Minimum, _sldFollowDist.Maximum);
             _tglInvertY.Checked = _settings.InvertY;
+            _tglFollowAutoJump.Checked = _settings.FollowAutoJump;
 
             _tglOnlyTargetGame.Checked = _settings.OnlyTargetGameWindow;
             _txtTargetProcess.InputText = _settings.TargetProcessFilter;
@@ -900,8 +910,9 @@ public sealed class MainForm : Form
         _settings.AimSensitivityMultiplier = _sldAimMult.Value / 100.0;
         _settings.AntiDeadzone = _sldDeadzone.Value / 100.0;
         _settings.MouseSmoothing = _sldSmooth.Value / 100.0;
-        _settings.FollowDelaySeconds = _sldFollowDelay.Value / 100.0;
+        _settings.FollowDistanceMeters = _sldFollowDist.Value / 100.0;
         _settings.InvertY = _tglInvertY.Checked;
+        _settings.FollowAutoJump = _tglFollowAutoJump.Checked;
 
         _settings.OnlyTargetGameWindow = _tglOnlyTargetGame.Checked;
         _settings.TargetProcessFilter = _txtTargetProcess.InputText.Trim();
@@ -974,18 +985,18 @@ public sealed class MainForm : Form
             {
                 case ControlMode.SinglePlayer1:
                     nextDotColor = UiTheme.CodyBlue;
-                    _lblModeTitle.Text = snap.IsFollowEnabled ? "P1 科迪 · 跟随中" : "P1 科迪";
+                    _lblModeTitle.Text = snap.IsFollowEnabled ? "P1 科迪 · 贴身跟随" : "P1 科迪";
                     _lblModeTitle.ForeColor = UiTheme.CodyBlue;
                     _lblModeSub.Text = snap.IsFollowEnabled
-                        ? $"P2 小梅延迟 {snap.FollowDelaySeconds:F2}s 跟随你的动作轨迹（F2 关闭）"
+                        ? BuildFollowSubtitle("P2 小梅", snap)
                         : focusHint;
                     break;
                 case ControlMode.SinglePlayer2:
                     nextDotColor = UiTheme.MayOrange;
-                    _lblModeTitle.Text = snap.IsFollowEnabled ? "P2 小梅 · 跟随中" : "P2 小梅";
+                    _lblModeTitle.Text = snap.IsFollowEnabled ? "P2 小梅 · 贴身跟随" : "P2 小梅";
                     _lblModeTitle.ForeColor = UiTheme.MayOrange;
                     _lblModeSub.Text = snap.IsFollowEnabled
-                        ? $"P1 科迪延迟 {snap.FollowDelaySeconds:F2}s 跟随你的动作轨迹（F2 关闭）"
+                        ? BuildFollowSubtitle("P1 科迪", snap)
                         : focusHint;
                     break;
                 default:
@@ -1002,6 +1013,18 @@ public sealed class MainForm : Form
             _currentModeDotColor = nextDotColor;
             _modeDot.Invalidate();
         }
+
+        _lblMonitorTip.Text = snap.TrackingStatus switch
+        {
+            TrackingStatus.Ready when snap.IsFollowEnabled =>
+                $"3D 坐标已锁定 · 当前双人距离 {snap.CurrentCharacterDistanceMeters:F1}m（目标 {snap.FollowDistanceMeters:F1}m · 按 F2 关闭跟随）",
+            TrackingStatus.Ready =>
+                $"3D 坐标已锁定 · 当前双人距离 {snap.CurrentCharacterDistanceMeters:F1}m · 按 F2 开启贴身跟随，按 C 可锁键切人。",
+            TrackingStatus.PausedOrCutscene =>
+                $"{snap.TrackingStatusText} · 恢复游玩后自动继续 3D 闭环跟随。",
+            _ =>
+                $"3D 追踪：{snap.TrackingStatusText} · 进双人关卡后按 F2 开启贴身跟随。"
+        };
 
         bool hasAnyLock = snap.Player1Locks.HasAnyLock || snap.Player2Locks.HasAnyLock;
 
@@ -1026,5 +1049,15 @@ public sealed class MainForm : Form
         string diag = _interceptor.LastDiagnostic;
         if (!string.IsNullOrEmpty(diag) && diag != "等待输入事件..." && _lblLastNotice.Text != diag)
             _lblLastNotice.Text = diag;
+    }
+
+    private static string BuildFollowSubtitle(string followerName, RouterTelemetrySnapshot snap)
+    {
+        if (snap.TrackingStatus == TrackingStatus.Ready)
+        {
+            string state = snap.IsFollowerMoving ? "紧跟中" : "已贴身";
+            return $"{followerName} 3D 闭环{state} · 当前距 {snap.CurrentCharacterDistanceMeters:F1}m（目标 {snap.FollowDistanceMeters:F1}m · F2 关闭）";
+        }
+        return $"{snap.TrackingStatusText}（目标 {snap.FollowDistanceMeters:F1}m · F2 关闭）";
     }
 }

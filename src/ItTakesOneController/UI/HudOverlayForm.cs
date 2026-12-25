@@ -108,7 +108,10 @@ public sealed class HudOverlayForm : Form
             && _snapshot.IsGameWindowFocused == snapshot.IsGameWindowFocused
             && _snapshot.Mode == snapshot.Mode
             && _snapshot.IsFollowEnabled == snapshot.IsFollowEnabled
-            && Math.Abs(_snapshot.FollowDelaySeconds - snapshot.FollowDelaySeconds) < 0.005
+            && _snapshot.TrackingStatus == snapshot.TrackingStatus
+            && _snapshot.IsFollowerMoving == snapshot.IsFollowerMoving
+            && Math.Abs(_snapshot.FollowDistanceMeters - snapshot.FollowDistanceMeters) < 0.01
+            && (int)Math.Round(_snapshot.CurrentCharacterDistanceMeters * 10) == (int)Math.Round(snapshot.CurrentCharacterDistanceMeters * 10)
             && _snapshot.Player1Locks == snapshot.Player1Locks
             && _snapshot.Player2Locks == snapshot.Player2Locks)
         {
@@ -249,7 +252,18 @@ public sealed class HudOverlayForm : Form
         if (followActive && snap is not null)
         {
             string follower = snap.Mode == ControlMode.SinglePlayer1 ? "P2" : "P1";
-            statusTags.Add($"跟随 {follower} {snap.FollowDelaySeconds:F2}s");
+            if (snap.TrackingStatus == TrackingStatus.Ready)
+            {
+                statusTags.Add($"贴身 {follower} · {snap.CurrentCharacterDistanceMeters:F1}m");
+            }
+            else if (snap.TrackingStatus == TrackingStatus.PausedOrCutscene)
+            {
+                statusTags.Add("跟随暂停 · 菜单/剧情");
+            }
+            else
+            {
+                statusTags.Add("跟随待命 · 等待关卡");
+            }
         }
 
         if (snap is not null && snap.IsCapturing)
