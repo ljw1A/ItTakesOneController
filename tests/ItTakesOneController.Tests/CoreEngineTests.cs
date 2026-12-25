@@ -284,6 +284,78 @@ public sealed class CoreEngineTests
     }
 
     [Fact]
+    public void ClosedLoopFollow_HighLedgeClimb_ExecutesFullHoldDoubleJumpAirDashAndFullThrottle()
+    {
+        var tracker = new FakeWorldTracker();
+        var sink = new FakeGamepadSink();
+        var settings = SilentSettings();
+        settings.FollowDistanceMeters = 1.20;
+        settings.FollowAutoJump = true;
+        using var router = new DualPlayerRouter(sink, settings, tracker);
+
+        Assert.True(router.ToggleFollowMode());
+
+        // 模拟截图场景：P1 在高木箱顶 (+240cm)，P2 紧贴箱子脚下（水平仅 80cm < stopDist 120cm）
+        int aRisingEdges = 0;
+        bool prevA = false;
+        bool sawReleaseGap = false;
+        bool sawFirstJump = false;
+        bool sawAirDashX = false;
+        bool alwaysFullForward = true;
+
+        for (int i = 0; i < 80; i++) // 0.80s 完整攀爬周期
+        {
+            float t = i * 0.01f;
+            float p2Air = i >= 2 ? t : 0f;
+            float p2Z = i < 25 ? i * 5f : (i < 58 ? 125f + (i - 25) * 3f : 210f);
+            tracker.SetPoses(new Vec3(80, 0, 240), 0f, new Vec3(0, 0, p2Z), 0f, p2Air: p2Air);
+            router.Step(0.01);
+
+            bool curA = sink.P2.Buttons.HasFlag(GamepadButtons.A);
+            if (curA && !prevA) aRisingEdges++;
+            if (aRisingEdges == 1 && !curA) sawReleaseGap = true;
+            if (aRisingEdges >= 1) sawFirstJump = true;
+            if (sink.P2.Buttons.HasFlag(GamepadButtons.X)) sawAirDashX = true;
+            if (i < 60 && sink.P2.LeftThumbY < 31000) alwaysFullForward = false;
+            prevA = curA;
+        }
+
+        Assert.True(sawFirstJump);
+        Assert.True(sawReleaseGap);       // 第 1 段跳与第 2 段跳之间有清晰松手沿
+        Assert.Equal(2, aRisingEdges);    // 完整触发 2 次 A 键（起跳 + 二段跳）
+        Assert.True(sawAirDashX);         // 顶点仍在空中且未上沿时补 X 空中冲刺
+        Assert.True(alwaysFullForward);   // 贴墙爬高全程满推杆，绝不被减速为 0.48
+    }
+
+    [Fact]
+    public void ClosedLoopFollow_RepeatedFailedHighClimb_TriggersBackstepRunway()
+    {
+        var tracker = new FakeWorldTracker();
+        var sink = new FakeGamepadSink();
+        var settings = SilentSettings();
+        settings.FollowDistanceMeters = 1.20;
+        settings.FollowAutoJump = true;
+        using var router = new DualPlayerRouter(sink, settings, tracker);
+
+        Assert.True(router.ToggleFollowMode());
+
+        // 模拟连续 2 次贴墙二段跳都顶头掉回原地 (Z 始终为 0)
+        bool sawBackstep = false;
+        for (int i = 0; i < 320; i++) // 3.2s
+        {
+            tracker.SetPoses(new Vec3(90, 0, 250), 0f, new Vec3(0, 0, 0), 0f, p2Air: 0f);
+            router.Step(0.01);
+            if (sink.P2.LeftThumbY < -30000)
+            {
+                sawBackstep = true;
+                break;
+            }
+        }
+
+        Assert.True(sawBackstep);
+    }
+
+    [Fact]
     public void ClosedLoopFollow_SwapsLeader_YieldsToPauseCutsceneHoldLockAndSecondarySteer()
     {
         var tracker = new FakeWorldTracker();
