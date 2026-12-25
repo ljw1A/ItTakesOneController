@@ -23,6 +23,7 @@ public sealed class HudOverlayForm : Form
     private static readonly Color TriggerOrange = Color.FromArgb(251, 146, 60);
     private static readonly Color TriggerAmber = Color.FromArgb(251, 191, 36);
     private static readonly Color StickSilver = Color.FromArgb(148, 163, 184);
+    private static readonly Color FollowCyan = Color.FromArgb(6, 182, 212);
 
     private readonly record struct KeyHintPair(
         string PadLabel,
@@ -106,6 +107,8 @@ public sealed class HudOverlayForm : Form
             && _snapshot.IsCapturing == snapshot.IsCapturing
             && _snapshot.IsGameWindowFocused == snapshot.IsGameWindowFocused
             && _snapshot.Mode == snapshot.Mode
+            && _snapshot.IsFollowEnabled == snapshot.IsFollowEnabled
+            && Math.Abs(_snapshot.FollowDelaySeconds - snapshot.FollowDelaySeconds) < 0.005
             && _snapshot.Player1Locks == snapshot.Player1Locks
             && _snapshot.Player2Locks == snapshot.Player2Locks)
         {
@@ -239,25 +242,42 @@ public sealed class HudOverlayForm : Form
         float nextX = pillRect.Right + 12f * s;
         float availW = Math.Max(40f * s, Width - nextX - padX);
 
-        var lockTags = new List<string>(2);
+        bool followActive = snap is not null && snap.IsCapturing && snap.IsFollowEnabled && snap.Mode != ControlMode.SyncBoth;
+        var statusTags = new List<string>(3);
+        bool hasLocks = false;
+
+        if (followActive && snap is not null)
+        {
+            string follower = snap.Mode == ControlMode.SinglePlayer1 ? "P2" : "P1";
+            statusTags.Add($"跟随 {follower} {snap.FollowDelaySeconds:F2}s");
+        }
+
         if (snap is not null && snap.IsCapturing)
         {
             if (snap.Player1Locks.HasAnyLock)
-                lockTags.Add($"P1锁:{snap.Player1Locks.ToDisplayString()}");
+            {
+                statusTags.Add($"P1锁:{snap.Player1Locks.ToDisplayString()}");
+                hasLocks = true;
+            }
             if (snap.Player2Locks.HasAnyLock)
-                lockTags.Add($"P2锁:{snap.Player2Locks.ToDisplayString()}");
+            {
+                statusTags.Add($"P2锁:{snap.Player2Locks.ToDisplayString()}");
+                hasLocks = true;
+            }
         }
 
-        if (lockTags.Count > 0)
+        if (statusTags.Count > 0)
         {
-            string lockText = string.Join(" · ", lockTags);
-            var badgeSize = g.MeasureString(lockText, badgeFont);
+            string badgeText = string.Join(" · ", statusTags);
+            var badgeSize = g.MeasureString(badgeText, badgeFont);
             var badgeRect = new RectangleF(nextX, (row1H - pillH) / 2f, Math.Min(badgeSize.Width + 16f * s, availW), pillH);
             using var badgePath = UiTheme.CreateRoundedRect(badgeRect, 7f * s);
-            using var bBg = new SolidBrush(UiTheme.WithAlpha(UiTheme.AmberWarn, 44));
+            Color bgCol = hasLocks ? UiTheme.WithAlpha(UiTheme.AmberWarn, 44) : UiTheme.WithAlpha(FollowCyan, 42);
+            Color fgCol = hasLocks ? UiTheme.AmberText : Color.FromArgb(165, 243, 252);
+            using var bBg = new SolidBrush(bgCol);
             g.FillPath(bBg, badgePath);
-            using var bFg = new SolidBrush(UiTheme.AmberText);
-            g.DrawString(lockText, badgeFont, bFg, new RectangleF(badgeRect.X + 8f * s, badgeRect.Y, badgeRect.Width - 14f * s, badgeRect.Height), sfNear);
+            using var bFg = new SolidBrush(fgCol);
+            g.DrawString(badgeText, badgeFont, bFg, new RectangleF(badgeRect.X + 8f * s, badgeRect.Y, badgeRect.Width - 14f * s, badgeRect.Height), sfNear);
         }
         else
         {
@@ -278,12 +298,14 @@ public sealed class HudOverlayForm : Form
     [
         new("Tab", UiTheme.CodyBlue, true),
         new(" 切人  ·  ", UiTheme.TextSecondary, false),
+        new("F2", FollowCyan, true),
+        new(" 跟随  ·  ", UiTheme.TextSecondary, false),
         new("C", UiTheme.AmberText, true),
-        new(" 锁键切人  ·  ", UiTheme.TextSecondary, false),
+        new(" 锁切  ·  ", UiTheme.TextSecondary, false),
         new("~", UiTheme.SyncPurple, true),
-        new(" 双人同步  ·  按住 ", UiTheme.TextSecondary, false),
+        new(" 同步  ·  ", UiTheme.TextSecondary, false),
         new("Alt", UiTheme.TextPrimary, true),
-        new(" 松鼠标", UiTheme.TextSecondary, false)
+        new(" 松鼠", UiTheme.TextSecondary, false)
     ];
 
     private static void DrawRichSegments(Graphics g, RichSegment[] segments, float startX, float rowH, float maxW, Font regularFont, Font boldFont)

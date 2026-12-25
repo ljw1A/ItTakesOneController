@@ -13,6 +13,7 @@ public sealed class StickPreviewControl : Control
     private string _subTitle = "手柄 #1";
     private Color _accentColor = UiTheme.CodyBlue;
     private bool _isActive;
+    private bool _isFollowing;
     private bool _hovered;
     private GamepadState _state = GamepadState.Neutral;
     private PlayerLockSnapshot _locks = new(GamepadButtons.None, MoveDirections.None);
@@ -36,12 +37,13 @@ public sealed class StickPreviewControl : Control
         Invalidate();
     }
 
-    public void UpdateTelemetry(bool isActive, GamepadState state, PlayerLockSnapshot locks)
+    public void UpdateTelemetry(bool isActive, bool isFollowing, GamepadState state, PlayerLockSnapshot locks)
     {
-        if (_isActive == isActive && _state == state && _locks == locks)
+        if (_isActive == isActive && _isFollowing == isFollowing && _state == state && _locks == locks)
             return;
 
         _isActive = isActive;
+        _isFollowing = isFollowing;
         _state = state;
         _locks = locks;
         Invalidate();
@@ -66,27 +68,31 @@ public sealed class StickPreviewControl : Control
         float r = 13f * s;
         var cardRect = new RectangleF(1f, 1f, Width - 2.5f, Height - 2.5f);
 
-        Color cardFill = _isActive
-            ? UiTheme.Blend(UiTheme.CardBg, _accentColor, 0.08f)
+        Color followCyan = Color.FromArgb(6, 182, 212);
+        Color effectiveAccent = _isActive ? _accentColor : (_isFollowing ? followCyan : _accentColor);
+        bool highlighted = _isActive || _isFollowing;
+
+        Color cardFill = highlighted
+            ? UiTheme.Blend(UiTheme.CardBg, effectiveAccent, _isActive ? 0.08f : 0.05f)
             : (_hovered ? UiTheme.CardElevatedBg : UiTheme.CardBg);
-        Color borderColor = _isActive
-            ? _accentColor
+        Color borderColor = highlighted
+            ? (_isActive ? _accentColor : UiTheme.WithAlpha(followCyan, 160))
             : (_hovered ? UiTheme.Blend(UiTheme.BorderStrong, _accentColor, 0.35f) : UiTheme.BorderSubtle);
 
         using var cardPath = UiTheme.CreateRoundedRect(cardRect, r);
         using var cardBg = new SolidBrush(cardFill);
         g.FillPath(cardBg, cardPath);
 
-        // 激活态顶部微光强调条
-        if (_isActive)
+        // 激活态或跟随态顶部微光强调条
+        if (highlighted)
         {
             g.SetClip(cardPath);
-            using var topGlow = new SolidBrush(UiTheme.WithAlpha(_accentColor, 200));
+            using var topGlow = new SolidBrush(UiTheme.WithAlpha(effectiveAccent, _isActive ? 200 : 150));
             g.FillRectangle(topGlow, cardRect.X, cardRect.Y, cardRect.Width, 3f * s);
             g.ResetClip();
         }
 
-        using var borderPen = new Pen(borderColor, _isActive ? 1.6f * s : 1f);
+        using var borderPen = new Pen(borderColor, highlighted ? 1.5f * s : 1f);
         g.DrawPath(borderPen, cardPath);
 
         float padX = 16f * s;
@@ -121,18 +127,19 @@ public sealed class StickPreviewControl : Control
             g.DrawString(_subTitle, subTitleFont, subBrush, new RectangleF(nameX + titleSize.Width + 4f * s, topY + 1f * s, 100f * s, headerH), sfNear);
         }
 
-        string activeTag = _isActive ? "操控中" : "待命";
+        string activeTag = _isActive ? "操控中" : (_isFollowing ? "跟随中" : "待命");
+        Color tagAccent = _isActive ? _accentColor : (_isFollowing ? followCyan : UiTheme.TextMuted);
         var tagSize = g.MeasureString(activeTag, badgeFont);
         float tagW = tagSize.Width + 16f * s;
         float tagH = 22f * s;
         var tagRect = new RectangleF(Width - padX - tagW, topY + (headerH - tagH) / 2f, tagW, tagH);
         using var tagPath = UiTheme.CreateRoundedRect(tagRect, tagH / 2f);
-        using var tagBg = new SolidBrush(_isActive ? UiTheme.WithAlpha(_accentColor, 38) : UiTheme.SurfaceBg);
+        using var tagBg = new SolidBrush(highlighted ? UiTheme.WithAlpha(tagAccent, 38) : UiTheme.SurfaceBg);
         g.FillPath(tagBg, tagPath);
-        using var tagBorder = new Pen(_isActive ? UiTheme.WithAlpha(_accentColor, 140) : UiTheme.BorderSubtle, 1f);
+        using var tagBorder = new Pen(highlighted ? UiTheme.WithAlpha(tagAccent, 140) : UiTheme.BorderSubtle, 1f);
         g.DrawPath(tagBorder, tagPath);
         using var sfCenter = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-        using var tagTextBrush = new SolidBrush(_isActive ? _accentColor : UiTheme.TextMuted);
+        using var tagTextBrush = new SolidBrush(tagAccent);
         g.DrawString(activeTag, badgeFont, tagTextBrush, tagRect, sfCenter);
 
         // 头部下淡分割线

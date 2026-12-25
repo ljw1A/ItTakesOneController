@@ -98,6 +98,8 @@ public sealed record RouterTelemetrySnapshot(
     bool IsCapturing,
     bool IsGameWindowFocused,
     ControlMode Mode,
+    bool IsFollowEnabled,
+    double FollowDelaySeconds,
     GamepadState Player1State,
     GamepadState Player2State,
     PlayerLockSnapshot Player1Locks,

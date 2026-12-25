@@ -34,6 +34,12 @@ public sealed class AppSettings
     /// <summary>HUD 浮窗中显示 Xbox 手柄↔键盘 极简按键对照提示</summary>
     public bool ShowHudKeyHints { get; set; } = true;
 
+    /// <summary>角色跟随延迟时间（秒，范围 0.15 ~ 1.50，默认 0.50）</summary>
+    public double FollowDelaySeconds { get; set; } = 0.50;
+
+    /// <summary>角色跟随时是否同步延迟复刻鼠标视角转向（3D 拐弯不撞墙，默认开启）</summary>
+    public bool FollowCameraRotation { get; set; } = true;
+
     /// <summary>切换角色/模式/锁键时播放轻提示音</summary>
     public bool EnableSoundFeedback { get; set; } = true;
 
@@ -118,6 +124,7 @@ public sealed class AppSettings
         AntiDeadzone = Math.Clamp(AntiDeadzone, 0.0, 0.35);
         ResponseExponent = Math.Clamp(ResponseExponent, 0.4, 2.0);
         MouseSmoothing = Math.Clamp(MouseSmoothing, 0.15, 0.90);
+        FollowDelaySeconds = Math.Clamp(FollowDelaySeconds, 0.15, 1.50);
     }
 
     public AppSettings Clone() => (AppSettings)MemberwiseClone();

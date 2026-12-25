@@ -134,6 +134,96 @@ public sealed class CoreEngineTests
     }
 
     [Fact]
+    public void FollowMode_ReplaysMovementJumpAndCameraTrajectoryAfterDelay_WithoutFiringWeapons()
+    {
+        var sink = new FakeGamepadSink();
+        var settings = SilentSettings();
+        settings.FollowDelaySeconds = 0.25;
+        settings.FollowCameraRotation = true;
+        using var router = new DualPlayerRouter(sink, settings);
+
+        Assert.True(router.ToggleFollowMode());
+
+        // P1 向前跳 + 右转视角 + 开火 RT（RT 不应被跟随误触发）
+        router.SetPrimaryMove(MoveDirections.Up, true);
+        router.SetPrimaryButton(GamepadButtons.A, true);
+        router.SetPrimaryButton(GamepadButtons.RightTrigger, true);
+        for (int i = 0; i < 8; i++)
+        {
+            router.AddMouseDelta(25, 0);
+            router.Step(0.01);
+        }
+
+        Assert.Equal(32767, sink.P1.LeftThumbY);
+        Assert.True(sink.P1.Buttons.HasFlag(GamepadButtons.A));
+        Assert.Equal(255, sink.P1.RightTrigger);
+        Assert.Equal(0, sink.P2.LeftThumbY); // 延迟未到，P2 尚未动作
+
+        // P1 松手，推进时间越过 0.25s 延迟窗口 → P2 自动复现前移、跳跃与视角右转，但不误射 RT
+        router.SetPrimaryMove(MoveDirections.Up, false);
+        router.SetPrimaryButton(GamepadButtons.A, false);
+        router.SetPrimaryButton(GamepadButtons.RightTrigger, false);
+
+        bool p2ReplayedTrajectory = false;
+        bool p2NeverFiredRt = true;
+        for (int i = 0; i < 35; i++)
+        {
+            router.Step(0.01);
+            if (sink.P2.RightTrigger > 0) p2NeverFiredRt = false;
+            if (sink.P2.LeftThumbY == 32767
+                && sink.P2.Buttons.HasFlag(GamepadButtons.A)
+                && sink.P2.RightThumbX > 3000)
+            {
+                p2ReplayedTrajectory = true;
+            }
+        }
+
+        Assert.True(p2ReplayedTrajectory);
+        Assert.True(p2NeverFiredRt);
+    }
+
+    [Fact]
+    public void FollowMode_SwapsLeaderOnSwitchPlayer_AndRespectsHoldLockAndSecondaryCorrection()
+    {
+        var sink = new FakeGamepadSink();
+        var settings = SilentSettings();
+        settings.FollowDelaySeconds = 0.20;
+        settings.FollowCameraRotation = false;
+        using var router = new DualPlayerRouter(sink, settings);
+
+        Assert.True(router.ToggleFollowMode());
+
+        // 切到 P2 领跑，现在应由 P1 延迟跟随 P2
+        router.SwitchPlayer();
+        Assert.Equal(ControlMode.SinglePlayer2, router.Mode);
+
+        router.SetPrimaryMove(MoveDirections.Up, true);
+        for (int i = 0; i < 25; i++) router.Step(0.01);
+        Assert.Equal(32767, sink.P1.LeftThumbY);
+        Assert.Equal(0, sink.P1.RightThumbX); // 关闭视角跟随后不转镜头
+
+        // 副手方向键纠偏向右时，优先按副手方向移动，不与跟随前移混成斜走
+        router.SetSecondaryMove(MoveDirections.Right, true);
+        router.Step(0.01);
+        Assert.Equal(32767, sink.P1.LeftThumbX);
+        Assert.Equal(0, sink.P1.LeftThumbY);
+        router.SetSecondaryMove(MoveDirections.Right, false);
+        router.SetPrimaryMove(MoveDirections.Up, false);
+
+        // 若把 P2 锁键切回 P1，P2 应停在原地死死按住 RT，不被 P1 跟随拉走
+        router.SetPrimaryButton(GamepadButtons.RightTrigger, true);
+        router.Step(0.01);
+        router.LockCurrentAndSwitch();
+        router.SetPrimaryButton(GamepadButtons.RightTrigger, false);
+
+        Assert.Equal(ControlMode.SinglePlayer1, router.Mode);
+        router.SetPrimaryMove(MoveDirections.Up, true);
+        for (int i = 0; i < 30; i++) router.Step(0.01);
+        Assert.Equal(255, sink.P2.RightTrigger);
+        Assert.Equal(0, sink.P2.LeftThumbY); // 有锁键时暂不被跟随拉走
+    }
+
+    [Fact]
     public void SyncMode_DrivesBothGamepadsSimultaneously()
     {
         var sink = new FakeGamepadSink();

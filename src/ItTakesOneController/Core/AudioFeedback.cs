@@ -11,6 +11,8 @@ public static class AudioFeedback
         SwitchToP2,
         ToggleSyncOn,
         ToggleSyncOff,
+        ToggleFollowOn,
+        ToggleFollowOff,
         LockAndSwitch,
         UnlockAll,
         CaptureEnabled,
@@ -40,6 +42,14 @@ public static class AudioFeedback
                     case Cue.ToggleSyncOff:
                         Console.Beep(740, 45);
                         Console.Beep(520, 55);
+                        break;
+                    case Cue.ToggleFollowOn:
+                        Console.Beep(659, 45);
+                        Console.Beep(1046, 65);
+                        break;
+                    case Cue.ToggleFollowOff:
+                        Console.Beep(659, 45);
+                        Console.Beep(440, 55);
                         break;
                     case Cue.LockAndSwitch:
                         Console.Beep(1046, 40);

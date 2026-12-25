@@ -32,6 +32,7 @@ public readonly record struct ScanKey(uint ScanCode, bool IsExtended)
     public static readonly ScanKey LeftCtrl = new(0x1D, false);     // B 下蹲/空中下砸/取消
     public static readonly ScanKey LeftAlt = new(0x38, false);      // 按住临时释放自由鼠标
 
+    public static readonly ScanKey F2 = new(0x3C, false);           // 开关角色跟随（按动作轨迹延迟跟随）
     public static readonly ScanKey F10 = new(0x44, false);          // 显示/隐藏 HUD
     public static readonly ScanKey F12 = new(0x58, false);          // 总开关：接管/暂停
 
