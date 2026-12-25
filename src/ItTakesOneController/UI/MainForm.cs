@@ -45,6 +45,8 @@ public sealed class MainForm : Form
     // 页 2：双人键鼠
     private ModernToggleRow _tglDualKbmMode = null!;
     private ModernButton _btnDualPair = null!;
+    private ModernButton _btnDualSwapKbd = null!;
+    private ModernButton _btnDualSwapMouse = null!;
     private ModernButton _btnDualSwap = null!;
     private ModernButton _btnDualReset = null!;
     private DualDeviceRow _rowP1Kbd = null!;
@@ -600,14 +602,14 @@ public sealed class MainForm : Form
         var btnSwapDual = new ModernButton
         {
             Dock = DockStyle.Fill,
-            Text = "互换 P1/P2",
+            Text = "整组互换",
             ShowLeadingDot = false,
             UseElevatedSurface = true,
             AccentColor = UiTheme.SyncPurple,
             Margin = new Padding(S(4), 0, S(4), 0)
         };
         btnSwapDual.Click += (_, _) => SwapDualPlayersAndSave();
-        _toolTip.SetToolTip(btnSwapDual, "整组互换 P1 与 P2 已绑定的键盘和鼠标（无需重新识别）");
+        _toolTip.SetToolTip(btnSwapDual, "整组互换 P1 与 P2 的键盘和鼠标绑定（单独互换键盘或鼠标请到「双人键鼠」页）");
 
         var btnBackSolo = new ModernButton
         {
@@ -736,15 +738,15 @@ public sealed class MainForm : Form
             RowCount = 1
         };
         topGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        topGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(312)));
+        topGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(446)));
         topGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
         _tglDualKbmMode = new ModernToggleRow
         {
             Dock = DockStyle.Fill,
             BackColor = UiTheme.CardBg,
-            Title = "启用双人双键鼠模式",
-            Subtitle = "单实例原生分屏 · 两人同键位同时独立控双柄",
+            Title = "双人双键鼠模式",
+            Subtitle = "原生分屏 · 同键位独立控双柄",
             OnColor = FollowCyan
         };
         _tglDualKbmMode.CheckedChanged += (_, _) =>
@@ -758,12 +760,12 @@ public sealed class MainForm : Form
         {
             Dock = DockStyle.Fill,
             BackColor = UiTheme.CardBg,
-            ColumnCount = 3,
+            ColumnCount = 5,
             RowCount = 1,
             Padding = new Padding(S(8), S(4), 0, S(4))
         };
-        for (int i = 0; i < 3; i++)
-            btnStrip.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.333f));
+        for (int i = 0; i < 5; i++)
+            btnStrip.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 20f));
         btnStrip.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
         _btnDualPair = new ModernButton
@@ -774,8 +776,8 @@ public sealed class MainForm : Form
             UseElevatedSurface = true,
             AccentColor = FollowCyan,
             CornerRadius = 8f,
-            Font = new Font(UiTheme.FontFamilyName, 8.6f, FontStyle.Bold),
-            Margin = new Padding(0, 0, S(5), 0)
+            Font = new Font(UiTheme.FontFamilyName, 8.3f, FontStyle.Bold),
+            Margin = new Padding(0, 0, S(4), 0)
         };
         _btnDualPair.Click += (_, _) =>
         {
@@ -792,19 +794,47 @@ public sealed class MainForm : Form
         };
         _toolTip.SetToolTip(_btnDualPair, "依次引导识别 P1 键盘(W) → P1 鼠标(左击) → P2 键盘(W) → P2 鼠标(左击)，配对期间不向手柄发动作");
 
+        _btnDualSwapKbd = new ModernButton
+        {
+            Dock = DockStyle.Fill,
+            Text = "互换键盘",
+            ShowLeadingDot = false,
+            UseElevatedSurface = true,
+            AccentColor = UiTheme.CodyBlue,
+            CornerRadius = 8f,
+            Font = new Font(UiTheme.FontFamilyName, 8.3f, FontStyle.Bold),
+            Margin = new Padding(S(2), 0, S(2), 0)
+        };
+        _btnDualSwapKbd.Click += (_, _) => SwapDualKeyboardsAndSave();
+        _toolTip.SetToolTip(_btnDualSwapKbd, "仅互换 P1 与 P2 的键盘绑定，两只鼠标归属保持不变");
+
+        _btnDualSwapMouse = new ModernButton
+        {
+            Dock = DockStyle.Fill,
+            Text = "互换鼠标",
+            ShowLeadingDot = false,
+            UseElevatedSurface = true,
+            AccentColor = UiTheme.MayOrange,
+            CornerRadius = 8f,
+            Font = new Font(UiTheme.FontFamilyName, 8.3f, FontStyle.Bold),
+            Margin = new Padding(S(2), 0, S(2), 0)
+        };
+        _btnDualSwapMouse.Click += (_, _) => SwapDualMiceAndSave();
+        _toolTip.SetToolTip(_btnDualSwapMouse, "仅互换 P1 与 P2 的鼠标绑定，两把键盘归属保持不变");
+
         _btnDualSwap = new ModernButton
         {
             Dock = DockStyle.Fill,
-            Text = "互换双方",
+            Text = "整组互换",
             ShowLeadingDot = false,
             UseElevatedSurface = true,
             AccentColor = UiTheme.SyncPurple,
             CornerRadius = 8f,
-            Font = new Font(UiTheme.FontFamilyName, 8.6f, FontStyle.Bold),
-            Margin = new Padding(S(3), 0, S(3), 0)
+            Font = new Font(UiTheme.FontFamilyName, 8.3f, FontStyle.Bold),
+            Margin = new Padding(S(2), 0, S(2), 0)
         };
         _btnDualSwap.Click += (_, _) => SwapDualPlayersAndSave();
-        _toolTip.SetToolTip(_btnDualSwap, "整组互换 P1 与 P2 的键盘和鼠标绑定");
+        _toolTip.SetToolTip(_btnDualSwap, "同时整组互换 P1 与 P2 的键盘和鼠标绑定");
 
         _btnDualReset = new ModernButton
         {
@@ -814,8 +844,8 @@ public sealed class MainForm : Form
             UseElevatedSurface = true,
             AccentColor = UiTheme.AmberWarn,
             CornerRadius = 8f,
-            Font = new Font(UiTheme.FontFamilyName, 8.6f, FontStyle.Bold),
-            Margin = new Padding(S(5), 0, 0, 0)
+            Font = new Font(UiTheme.FontFamilyName, 8.3f, FontStyle.Bold),
+            Margin = new Padding(S(4), 0, 0, 0)
         };
         _btnDualReset.Click += (_, _) =>
         {
@@ -826,8 +856,10 @@ public sealed class MainForm : Form
         _toolTip.SetToolTip(_btnDualReset, "清除当前四台设备绑定以便重新识别");
 
         btnStrip.Controls.Add(_btnDualPair, 0, 0);
-        btnStrip.Controls.Add(_btnDualSwap, 1, 0);
-        btnStrip.Controls.Add(_btnDualReset, 2, 0);
+        btnStrip.Controls.Add(_btnDualSwapKbd, 1, 0);
+        btnStrip.Controls.Add(_btnDualSwapMouse, 2, 0);
+        btnStrip.Controls.Add(_btnDualSwap, 3, 0);
+        btnStrip.Controls.Add(_btnDualReset, 4, 0);
 
         topGrid.Controls.Add(_tglDualKbmMode, 0, 0);
         topGrid.Controls.Add(btnStrip, 1, 0);
@@ -1392,6 +1424,20 @@ public sealed class MainForm : Form
         _interceptor.SwapDualPlayers(_settings);
         _settings.Save();
         _lblLastNotice.Text = $"[{DateTime.Now:HH:mm:ss}] 已整组互换 P1 与 P2 的键鼠绑定。";
+    }
+
+    private void SwapDualKeyboardsAndSave()
+    {
+        _interceptor.SwapDualKeyboards(_settings);
+        _settings.Save();
+        _lblLastNotice.Text = $"[{DateTime.Now:HH:mm:ss}] 已单独互换 P1 与 P2 的键盘绑定（鼠标不变）。";
+    }
+
+    private void SwapDualMiceAndSave()
+    {
+        _interceptor.SwapDualMice(_settings);
+        _settings.Save();
+        _lblLastNotice.Text = $"[{DateTime.Now:HH:mm:ss}] 已单独互换 P1 与 P2 的鼠标绑定（键盘不变）。";
     }
 
     private void ResetSensitivityDefaults()

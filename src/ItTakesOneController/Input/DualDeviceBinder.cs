@@ -217,6 +217,34 @@ public sealed class DualDeviceBinder
         }
     }
 
+    public void SwapKeyboards()
+    {
+        lock (_lock)
+        {
+            if (_pairingStep != DualPairingStep.Idle)
+                CancelPairingNoLock();
+
+            (_bindings[(int)DualBindingSlot.P1Keyboard], _bindings[(int)DualBindingSlot.P2Keyboard]) =
+                (_bindings[(int)DualBindingSlot.P2Keyboard], _bindings[(int)DualBindingSlot.P1Keyboard]);
+            _lastRejection = null;
+            RebuildRouteTablesNoLock(out _);
+        }
+    }
+
+    public void SwapMice()
+    {
+        lock (_lock)
+        {
+            if (_pairingStep != DualPairingStep.Idle)
+                CancelPairingNoLock();
+
+            (_bindings[(int)DualBindingSlot.P1Mouse], _bindings[(int)DualBindingSlot.P2Mouse]) =
+                (_bindings[(int)DualBindingSlot.P2Mouse], _bindings[(int)DualBindingSlot.P1Mouse]);
+            _lastRejection = null;
+            RebuildRouteTablesNoLock(out _);
+        }
+    }
+
     public void ClearAllBindings()
     {
         lock (_lock)

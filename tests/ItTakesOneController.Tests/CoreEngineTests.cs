@@ -1106,6 +1106,53 @@ public sealed class CoreEngineTests
     }
 
     [Fact]
+    public void DualDeviceBinder_SwapKeyboardsAndSwapMice_IndependentlyAndPersist()
+    {
+        var k1 = new RawDeviceInfo((IntPtr)101, RawDeviceKind.Keyboard, "rawkbd:046D:C332@SN001.00", "K1", "046D:C332", true, "pathK1");
+        var m1 = new RawDeviceInfo((IntPtr)201, RawDeviceKind.Mouse, "rawmouse:046D:C08B@SNM01.00", "M1", "046D:C08B", true, "pathM1");
+        var k2 = new RawDeviceInfo((IntPtr)102, RawDeviceKind.Keyboard, "rawkbd:046D:C332@SN002.00", "K2", "046D:C332", true, "pathK2");
+        var m2 = new RawDeviceInfo((IntPtr)202, RawDeviceKind.Mouse, "rawmouse:046D:C08B@SNM02.00", "M2", "046D:C08B", true, "pathM2");
+
+        var binder = new DualDeviceBinder();
+        binder.UpdateConnectedDevices([k1, m1, k2, m2]);
+        binder.StartFullPairing();
+        Assert.True(binder.HandlePairingKeyDown(k1, ScanKey.W).Accepted);
+        Assert.True(binder.HandlePairingMouseLeftDown(m1).Accepted);
+        Assert.True(binder.HandlePairingKeyDown(k2, ScanKey.W).Accepted);
+        Assert.True(binder.HandlePairingMouseLeftDown(m2).Accepted);
+
+        // 1. 仅互换键盘：P1/P2 键盘交换，鼠标保持不变
+        binder.SwapKeyboards();
+        Assert.True(binder.GetSnapshot().AllReady);
+        Assert.True(binder.TryResolveKeyboardSlot(k2.Handle, k2.DeviceId, out var k2SlotAfterKbdSwap));
+        Assert.True(binder.TryResolveKeyboardSlot(k1.Handle, k1.DeviceId, out var k1SlotAfterKbdSwap));
+        Assert.True(binder.TryResolveMouseSlot(m1.Handle, m1.DeviceId, out var m1SlotAfterKbdSwap));
+        Assert.True(binder.TryResolveMouseSlot(m2.Handle, m2.DeviceId, out var m2SlotAfterKbdSwap));
+        Assert.Equal(PlayerSlot.Player1, k2SlotAfterKbdSwap);
+        Assert.Equal(PlayerSlot.Player2, k1SlotAfterKbdSwap);
+        Assert.Equal(PlayerSlot.Player1, m1SlotAfterKbdSwap);
+        Assert.Equal(PlayerSlot.Player2, m2SlotAfterKbdSwap);
+
+        // 2. 仅互换鼠标：P1/P2 鼠标交换，键盘保持不变
+        binder.SwapMice();
+        Assert.True(binder.GetSnapshot().AllReady);
+        Assert.True(binder.TryResolveKeyboardSlot(k2.Handle, k2.DeviceId, out var k2SlotAfterMouseSwap));
+        Assert.True(binder.TryResolveMouseSlot(m2.Handle, m2.DeviceId, out var m2SlotAfterMouseSwap));
+        Assert.True(binder.TryResolveMouseSlot(m1.Handle, m1.DeviceId, out var m1SlotAfterMouseSwap));
+        Assert.Equal(PlayerSlot.Player1, k2SlotAfterMouseSwap);
+        Assert.Equal(PlayerSlot.Player1, m2SlotAfterMouseSwap);
+        Assert.Equal(PlayerSlot.Player2, m1SlotAfterMouseSwap);
+
+        // 3. 写入配置后重新加载应精确保持当前交叉组合 (P1=k2+m2, P2=k1+m1)
+        var settings = new AppSettings();
+        binder.WriteToSettings(settings);
+        Assert.Equal(k2.DeviceId, settings.DualP1Keyboard.DeviceId);
+        Assert.Equal(m2.DeviceId, settings.DualP1Mouse.DeviceId);
+        Assert.Equal(k1.DeviceId, settings.DualP2Keyboard.DeviceId);
+        Assert.Equal(m1.DeviceId, settings.DualP2Mouse.DeviceId);
+    }
+
+    [Fact]
     public void RawDeviceIdentity_DistinguishesSerialPortBluetoothAndInterfaces_AndFlagsPortChangeAmbiguity()
     {
         // 1. 同型号有序列号：跨端口稳定且区分接口 MI/COL

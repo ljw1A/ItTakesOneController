@@ -220,6 +220,26 @@ public sealed class GlobalInputInterceptor : IDisposable
         SyncDualBindingState();
     }
 
+    public void SwapDualKeyboards(AppSettings settings)
+    {
+        _router.SetCapturing(false);
+        _hasAnchor = false;
+        ClearPreviewState();
+        _binder.SwapKeyboards();
+        _binder.WriteToSettings(settings);
+        SyncDualBindingState();
+    }
+
+    public void SwapDualMice(AppSettings settings)
+    {
+        _router.SetCapturing(false);
+        _hasAnchor = false;
+        ClearPreviewState();
+        _binder.SwapMice();
+        _binder.WriteToSettings(settings);
+        SyncDualBindingState();
+    }
+
     public void ClearDualBindings(AppSettings settings)
     {
         _router.SetCapturing(false);
