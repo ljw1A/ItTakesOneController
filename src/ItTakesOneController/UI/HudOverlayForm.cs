@@ -110,6 +110,8 @@ public sealed class HudOverlayForm : Form
             && _snapshot.IsFollowEnabled == snapshot.IsFollowEnabled
             && _snapshot.TrackingStatus == snapshot.TrackingStatus
             && _snapshot.IsFollowerMoving == snapshot.IsFollowerMoving
+            && _snapshot.IsFollowBlocked == snapshot.IsFollowBlocked
+            && _snapshot.SummonEnabled == snapshot.SummonEnabled
             && Math.Abs(_snapshot.FollowDistanceMeters - snapshot.FollowDistanceMeters) < 0.01
             && (int)Math.Round(_snapshot.CurrentCharacterDistanceMeters * 10) == (int)Math.Round(snapshot.CurrentCharacterDistanceMeters * 10)
             && _snapshot.Player1Locks == snapshot.Player1Locks
@@ -254,7 +256,15 @@ public sealed class HudOverlayForm : Form
             string follower = snap.Mode == ControlMode.SinglePlayer1 ? "P2" : "P1";
             if (snap.TrackingStatus == TrackingStatus.Ready)
             {
-                statusTags.Add($"贴身 {follower} · {snap.CurrentCharacterDistanceMeters:F1}m");
+                if (snap.IsFollowBlocked)
+                {
+                    statusTags.Add(snap.SummonEnabled ? "地形卡阻 · 按 F3 拉队友" : "地形卡阻 · Tab 切人 / 开 F3");
+                    hasLocks = true; // 使用暖琥珀色醒目提示
+                }
+                else
+                {
+                    statusTags.Add($"贴身 {follower} · {snap.CurrentCharacterDistanceMeters:F1}m");
+                }
             }
             else if (snap.TrackingStatus == TrackingStatus.PausedOrCutscene)
             {

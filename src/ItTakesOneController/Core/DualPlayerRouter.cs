@@ -20,6 +20,11 @@ public sealed class DualPlayerRouter : IDisposable
         public WorldTrackingSnapshot LatestSnapshot { get; } =
             WorldTrackingSnapshot.Unavailable(TrackingStatus.GameNotFound, "等待运行《双人成行》");
         public void SetHighFrequency(bool highFrequency) { }
+        public bool TrySummonSlotToOther(PlayerSlot followerSlot, PlayerSlot leaderSlot, out string message)
+        {
+            message = "当前未连接游戏进程。";
+            return false;
+        }
         public void Start() { }
         public void Stop() { }
         public void Dispose() { }
@@ -67,6 +72,7 @@ public sealed class DualPlayerRouter : IDisposable
     private GamepadState _lastP1 = GamepadState.Neutral;
     private GamepadState _lastP2 = GamepadState.Neutral;
     private bool _lastFollowerMoving;
+    private bool _lastFollowBlocked;
 
     private CancellationTokenSource? _loopCts;
     private Thread? _pumpThread;
@@ -402,6 +408,50 @@ public sealed class DualPlayerRouter : IDisposable
         return nowEnabled;
     }
 
+    /// <summary>可选热键 F3：将另一名角色安全拉回当前操控角色同平台身旁（默认关闭以保持纯只读）</summary>
+    public bool SummonFollowerToLeader(out string message)
+    {
+        bool enabled;
+        bool soundEnabled;
+        PlayerSlot leaderSlot;
+        PlayerSlot followerSlot;
+
+        lock (_stateLock)
+        {
+            enabled = _settings.EnableSummonTeammate;
+            soundEnabled = _settings.EnableSoundFeedback;
+            leaderSlot = _mode switch
+            {
+                ControlMode.SinglePlayer1 => PlayerSlot.Player1,
+                ControlMode.SinglePlayer2 => PlayerSlot.Player2,
+                _ => _lastSinglePlayer
+            };
+            followerSlot = leaderSlot == PlayerSlot.Player1 ? PlayerSlot.Player2 : PlayerSlot.Player1;
+        }
+
+        if (!enabled)
+        {
+            message = "F3 一键拉队友未开启：请在「手感设置」打开该开关（默认关闭以保持纯只读）";
+            StatusNotification?.Invoke(message);
+            return false;
+        }
+
+        bool ok = _worldTracker.TrySummonSlotToOther(followerSlot, leaderSlot, out message);
+        if (ok)
+        {
+            lock (_stateLock)
+            {
+                _followController.Reset();
+                _lastFollowerMoving = false;
+                _lastFollowBlocked = false;
+            }
+            AudioFeedback.Play(AudioFeedback.Cue.ToggleFollowOn, soundEnabled);
+        }
+
+        StatusNotification?.Invoke(message);
+        return ok;
+    }
+
     /// <summary>一键释放所有角色已锁定的按键与移动方向</summary>
     public void ClearAllLocks()
     {
@@ -509,15 +559,19 @@ public sealed class DualPlayerRouter : IDisposable
         GamepadState p1;
         GamepadState p2;
         bool needHighFreq;
+        bool becameBlocked = false;
+        bool summonEnabledSnap = false;
 
         lock (_stateLock)
         {
             needHighFreq = _isCapturing && _isFollowEnabled && _mode != ControlMode.SyncBoth;
+            summonEnabledSnap = _settings.EnableSummonTeammate;
             if (!_isCapturing)
             {
                 _mouseConverter.Reset();
                 _followController.Reset();
                 _lastFollowerMoving = false;
+                _lastFollowBlocked = false;
                 _worldTracker.SetHighFrequency(false);
                 return;
             }
@@ -538,7 +592,7 @@ public sealed class DualPlayerRouter : IDisposable
             bool followerHasLock = _lockedButtons[followerIdx] != GamepadButtons.None
                                 || _lockedMove[followerIdx] != MoveDirections.None;
 
-            // 只要处于单控接管态，就在后台被动录制领跑者的 3D 示教轨迹（跳墙/二段跳/抓钩/蹲滑）
+            // 只要处于单控接管态，就在后台持续提炼领跑者的离散物理步骤（起跳点→落脚点）
             if (_mode != ControlMode.SyncBoth)
             {
                 var (leaderLxRaw, leaderLyRaw) = MoveToLeftStick(activePrimaryMove);
@@ -572,7 +626,11 @@ public sealed class DualPlayerRouter : IDisposable
                 followOut = ClosedLoopFollowController.FollowOutput.Neutral;
             }
 
+            if (followOut.IsBlocked && !_lastFollowBlocked)
+                becameBlocked = true;
+
             _lastFollowerMoving = followOut.IsMoving;
+            _lastFollowBlocked = followOut.IsBlocked;
 
             p1 = BuildPlayerStateNoLock(PlayerSlot.Player1, activePrimaryBtns, activePrimaryMove, rx, ry, followActive, followOut);
             p2 = BuildPlayerStateNoLock(PlayerSlot.Player2, activePrimaryBtns, activePrimaryMove, rx, ry, followActive, followOut);
@@ -584,6 +642,13 @@ public sealed class DualPlayerRouter : IDisposable
         _worldTracker.SetHighFrequency(needHighFreq);
         _sink.SubmitState(PlayerSlot.Player1, p1);
         _sink.SubmitState(PlayerSlot.Player2, p2);
+
+        if (becameBlocked)
+        {
+            StatusNotification?.Invoke(summonEnabledSnap
+                ? "此处地形较复杂，跟随已暂停重试：按 F3 可一键拉队友到身旁，或按 Tab 切人手动过"
+                : "此处地形较复杂，跟随已暂停重试：可按 Tab 手动过，或在设置开启「F3 一键拉队友」");
+        }
     }
 
     public RouterTelemetrySnapshot GetTelemetrySnapshot()
@@ -601,6 +666,8 @@ public sealed class DualPlayerRouter : IDisposable
                 worldSnap.StatusText,
                 worldSnap.DistanceMeters,
                 _lastFollowerMoving,
+                _lastFollowBlocked,
+                _settings.EnableSummonTeammate,
                 _lastP1,
                 _lastP2,
                 new PlayerLockSnapshot(_lockedButtons[0], _lockedMove[0]),

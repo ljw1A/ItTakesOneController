@@ -29,9 +29,13 @@ public readonly record struct CharacterPose(
     float CameraPitchDegrees,
     float AirTimeSeconds,
     bool IsInCutscene,
-    int ControllerId)
+    int ControllerId,
+    float VelocityZ = 0f,
+    float NegativeVerticalAirTime = 0f,
+    bool InWallJumpZone = false)
 {
     public bool IsAirborne => AirTimeSeconds > 0.02f;
+    public bool IsPastJumpApex => IsAirborne && (NegativeVerticalAirTime > 0.005f || (AirTimeSeconds > 0.15f && VelocityZ <= 45f));
 }
 
 public enum TrackingStatus
@@ -74,6 +78,7 @@ public interface IGameWorldTracker : IDisposable
 {
     WorldTrackingSnapshot LatestSnapshot { get; }
     void SetHighFrequency(bool highFrequency);
+    bool TrySummonSlotToOther(PlayerSlot followerSlot, PlayerSlot leaderSlot, out string message);
     void Start();
     void Stop();
 }
@@ -88,6 +93,8 @@ public interface IGameWorldTracker : IDisposable
 public sealed class GameMemoryReader : IGameWorldTracker
 {
     private const uint PROCESS_VM_READ = 0x0010;
+    private const uint PROCESS_VM_WRITE = 0x0020;
+    private const uint PROCESS_VM_OPERATION = 0x0008;
     private const uint PROCESS_QUERY_INFORMATION = 0x0400;
 
     // 经实机 UE4 反射校验的 Hazelight UE4.26 稳定偏移
@@ -102,20 +109,27 @@ public sealed class GameMemoryReader : IGameWorldTracker
 
     private const ulong OffActorRootComponent = 0x130;
     private const ulong OffActorControlledByCutscene = 0x2D0;
+    private const ulong OffCharacterCapsuleComponent = 0x2E0;
     private const ulong OffCharacterPlayerEnum = 0x2F8; // 0 = May, 1 = Cody
     private const ulong OffCharacterMovementComponent = 0x300;
     private const ulong OffCharacterCameraUserComponent = 0x378;
     private const ulong OffCharacterInputComponent = 0x380;
     private const ulong OffCharacterParticipatingInCutscene = 0x3C0;
     private const ulong OffCharacterCameraComponent = 0x3D8;
+    private const ulong OffCharacterWallSlidingComponent = 0x518;
 
+    private const ulong OffSceneRelativeLocation = 0x12C;
+    private const ulong OffSceneComponentVelocity = 0x150;
     private const ulong OffSceneComponentToWorldTranslation = 0x1E0;
     private const ulong OffMovementCurrentAirTime = 0xE68;
+    private const ulong OffMovementNegativeVerticalAirTime = 0xE78;
+    private const ulong OffWallSlideActiveVolumesCount = 0x290;
     private const ulong OffCameraUserViewPoint = 0x130;
     private const ulong OffCameraUserFallbackRotator = 0x1A0;
     private const ulong OffCameraViewPointCurrentViewRotation = 0xCC; // CurrentView (0xC0) + Rotation (0x0C)
     private const ulong OffInputPreviousUsedIdentity = 0x2C8;
     private const ulong OffIdentityControllerId = 0x34;
+    private const float CapsuleHalfHeightCm = 88.0f;
 
     // FNamePool: 74 09 48 8D 15 ?? ?? ?? ?? EB 16
     private static readonly short[] FNamePoolPattern =
@@ -135,6 +149,14 @@ public sealed class GameMemoryReader : IGameWorldTracker
         byte[] lpBuffer,
         int dwSize,
         out IntPtr lpNumberOfBytesRead);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool WriteProcessMemory(
+        IntPtr hProcess,
+        ulong lpBaseAddress,
+        byte[] lpBuffer,
+        int dwSize,
+        out IntPtr lpNumberOfBytesWritten);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool CloseHandle(IntPtr hObject);
@@ -182,6 +204,91 @@ public sealed class GameMemoryReader : IGameWorldTracker
     public WorldTrackingSnapshot LatestSnapshot => _latest;
 
     public void SetHighFrequency(bool highFrequency) => _highFrequency = highFrequency;
+
+    /// <summary>
+    /// 仅在用户主动开启开关并按下 F3 时调用：临时获取 1ms 写权限将跟随者安全挪到领跑者正上方 +35cm（零修改游戏文件，写完立刻关闭句柄）。
+    /// </summary>
+    public bool TrySummonSlotToOther(PlayerSlot followerSlot, PlayerSlot leaderSlot, out string message)
+    {
+        var snap = _latest;
+        int pid = Volatile.Read(ref _attachedPid);
+        ulong codyActor = Volatile.Read(ref _cachedCodyActor);
+        ulong mayActor = Volatile.Read(ref _cachedMayActor);
+
+        if (pid == 0 || !snap.IsValid || codyActor == 0 || mayActor == 0)
+        {
+            message = "当前未锁定双人关卡坐标，进入双人关卡后再按 F3。";
+            return false;
+        }
+
+        if (snap.IsPaused || snap.Status == TrackingStatus.PausedOrCutscene)
+        {
+            message = "当前处于暂停菜单或过场剧情，暂不执行拉回。";
+            return false;
+        }
+
+        var leaderPose = snap.GetPose(leaderSlot);
+        if (leaderPose.IsAirborne)
+        {
+            message = "请先让当前角色站稳安全平台再按 F3 拉队友，避免落空。";
+            return false;
+        }
+
+        bool followerIsCody = (followerSlot == PlayerSlot.Player1 && !snap.IsSwappedSlotMapping)
+                           || (followerSlot == PlayerSlot.Player2 && snap.IsSwappedSlotMapping);
+        ulong followerActor = followerIsCody ? codyActor : mayActor;
+
+        IntPtr hWrite = IntPtr.Zero;
+        try
+        {
+            hWrite = OpenProcess(PROCESS_VM_READ | PROCESS_VM_WRITE | PROCESS_VM_OPERATION, false, pid);
+            if (hWrite == IntPtr.Zero)
+            {
+                message = "无法临时写入游戏坐标（请确认工具与游戏权限一致）。";
+                return false;
+            }
+
+            if (!ReadU64WithHandle(hWrite, followerActor + OffActorRootComponent, out ulong fRoot) || !IsValidPtr(fRoot))
+            {
+                message = "队友角色组件暂不可用，请稍后重试。";
+                return false;
+            }
+            _ = ReadU64WithHandle(hWrite, followerActor + OffCharacterCapsuleComponent, out ulong fCap);
+
+            // 直接落到领跑者同一立足点的正上方 +35cm（窄木梁也不会掉下去，引擎碰撞会自动温和推开两人肩膀）
+            float tx = leaderPose.Position.X;
+            float ty = leaderPose.Position.Y;
+            float tz = leaderPose.Position.Z + 35f;
+
+            bool ok1 = WriteVec3WithHandle(hWrite, fRoot + OffSceneRelativeLocation, tx, ty, tz);
+            bool ok2 = WriteVec3WithHandle(hWrite, fRoot + OffSceneComponentToWorldTranslation, tx, ty, tz);
+            if (IsValidPtr(fCap))
+                _ = WriteVec3WithHandle(hWrite, fCap + OffSceneComponentToWorldTranslation, tx, ty, tz + CapsuleHalfHeightCm);
+            // 清零残余坠落速度
+            _ = WriteVec3WithHandle(hWrite, fRoot + OffSceneComponentVelocity, 0f, 0f, 0f);
+
+            if (!ok1 || !ok2)
+            {
+                message = "写入队友坐标失败，请稍后重试。";
+                return false;
+            }
+
+            message = "已一键将队友拉回你身旁（零改动游戏文件）。";
+            return true;
+        }
+        catch (Exception ex)
+        {
+            message = $"拉回队友失败：{ex.Message}";
+            return false;
+        }
+        finally
+        {
+            if (hWrite != IntPtr.Zero)
+            {
+                try { CloseHandle(hWrite); } catch { }
+            }
+        }
+    }
 
     public void Start()
     {
@@ -605,12 +712,30 @@ public sealed class GameMemoryReader : IGameWorldTracker
         if (!gotCam) return false;
 
         float airTime = 0f;
+        float negVertAirTime = 0f;
         ulong mov = ReadU64(actor + OffCharacterMovementComponent);
         if (IsValidPtr(mov))
         {
             float rawAir = ReadF32(mov + OffMovementCurrentAirTime);
             if (float.IsFinite(rawAir) && rawAir >= 0f && rawAir < 600f)
                 airTime = rawAir;
+
+            float rawNeg = ReadF32(mov + OffMovementNegativeVerticalAirTime);
+            if (float.IsFinite(rawNeg) && rawNeg >= 0f && rawNeg < 600f)
+                negVertAirTime = rawNeg;
+        }
+
+        float velZ = 0f;
+        if (TryReadVec3(root + OffSceneComponentVelocity, out var vel) && Math.Abs(vel.Z) < 50000f)
+            velZ = vel.Z;
+
+        bool inWallJumpZone = false;
+        ulong wallComp = ReadU64(actor + OffCharacterWallSlidingComponent);
+        if (IsValidPtr(wallComp))
+        {
+            int wallVolCnt = ReadI32(wallComp + OffWallSlideActiveVolumesCount);
+            if (wallVolCnt is > 0 and < 64)
+                inWallJumpZone = true;
         }
 
         bool isCutscene = ReadU8(actor + OffActorControlledByCutscene) != 0
@@ -636,7 +761,10 @@ public sealed class GameMemoryReader : IGameWorldTracker
             Math.Clamp(pitch, -90f, 90f),
             airTime,
             isCutscene,
-            ctrlId);
+            ctrlId,
+            velZ,
+            negVertAirTime,
+            inWallJumpZone);
         return true;
     }
 
@@ -760,6 +888,26 @@ public sealed class GameMemoryReader : IGameWorldTracker
     private int ReadI32(ulong addr) => ReadBytes(addr, _buf4) ? BitConverter.ToInt32(_buf4, 0) : 0;
     private float ReadF32(ulong addr) => ReadBytes(addr, _buf4) ? BitConverter.ToSingle(_buf4, 0) : float.NaN;
     private byte ReadU8(ulong addr) => ReadBytes(addr, _buf1) ? _buf1[0] : (byte)0;
+
+    private static bool ReadU64WithHandle(IntPtr handle, ulong addr, out ulong value)
+    {
+        value = 0;
+        if (!IsValidPtr(addr)) return false;
+        var b = new byte[8];
+        if (!ReadProcessMemory(handle, addr, b, 8, out var r) || r.ToInt64() != 8) return false;
+        value = BitConverter.ToUInt64(b, 0);
+        return true;
+    }
+
+    private static bool WriteVec3WithHandle(IntPtr handle, ulong addr, float x, float y, float z)
+    {
+        if (!IsValidPtr(addr)) return false;
+        var b = new byte[12];
+        Buffer.BlockCopy(BitConverter.GetBytes(x), 0, b, 0, 4);
+        Buffer.BlockCopy(BitConverter.GetBytes(y), 0, b, 4, 4);
+        Buffer.BlockCopy(BitConverter.GetBytes(z), 0, b, 8, 4);
+        return WriteProcessMemory(handle, addr, b, 12, out var w) && w.ToInt64() == 12;
+    }
 
     public void Dispose()
     {

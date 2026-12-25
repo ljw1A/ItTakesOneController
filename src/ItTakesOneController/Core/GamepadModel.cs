@@ -104,6 +104,8 @@ public sealed record RouterTelemetrySnapshot(
     string TrackingStatusText,
     double CurrentCharacterDistanceMeters,
     bool IsFollowerMoving,
+    bool IsFollowBlocked,
+    bool SummonEnabled,
     GamepadState Player1State,
     GamepadState Player2State,
     PlayerLockSnapshot Player1Locks,

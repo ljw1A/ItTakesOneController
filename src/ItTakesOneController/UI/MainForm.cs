@@ -58,6 +58,7 @@ public sealed class MainForm : Form
     private ModernToggleRow _tglSecondary = null!;
     private ModernToggleRow _tglSideButtons = null!;
     private ModernToggleRow _tglFollowCamera = null!;
+    private ModernToggleRow _tglSummonTeammate = null!;
 
     // 底部状态栏
     private Label _lblLastNotice = null!;
@@ -635,11 +636,11 @@ public sealed class MainForm : Form
             Dock = DockStyle.Fill,
             BackColor = UiTheme.CardBg,
             ColumnCount = 1,
-            RowCount = 9
+            RowCount = 10
         };
         optBody.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        for (int i = 0; i < 9; i++)
-            optBody.RowStyles.Add(new RowStyle(SizeType.Percent, 100f / 9f));
+        for (int i = 0; i < 10; i++)
+            optBody.RowStyles.Add(new RowStyle(SizeType.Percent, 10f));
         optCard.Controls.Add(optBody);
 
         _tglOnlyTargetGame = MakeToggle("仅接管游戏窗口", "切出桌面自动放行");
@@ -670,6 +671,9 @@ public sealed class MainForm : Form
         _tglSideButtons = MakeToggle("鼠标侧键快捷切人", "侧键1瞬切 · 侧键2锁键切人");
         _tglFollowCamera = MakeToggle("跟随自动转视角", "行进时平滑转动副视角朝向你");
         _tglFollowCamera.OnColor = FollowCyan;
+        _tglSummonTeammate = MakeToggle("允许 F3 一键拉队友", "默认关闭只读 · 卡地形拉回身旁");
+        _tglSummonTeammate.OnColor = UiTheme.AmberWarn;
+        _toolTip.SetToolTip(_tglSummonTeammate, "默认关闭以保持绝对纯只读；开启后仅在按下 F3 瞬间临时写入队友坐标到你同平台身旁，绝不修改任何游戏文件");
 
         optBody.Controls.Add(_tglLockCursor, 0, 1);
         optBody.Controls.Add(_tglAutoReleaseOnEsc, 0, 2);
@@ -679,6 +683,7 @@ public sealed class MainForm : Form
         optBody.Controls.Add(_tglSecondary, 0, 6);
         optBody.Controls.Add(_tglSideButtons, 0, 7);
         optBody.Controls.Add(_tglFollowCamera, 0, 8);
+        optBody.Controls.Add(_tglSummonTeammate, 0, 9);
 
         return page;
     }
@@ -723,7 +728,7 @@ public sealed class MainForm : Form
         cardControl.Configure("核心切控热键", UiTheme.SyncPurple,
         [
             ("Tab / 侧键1", "瞬切角色 (P1 ↔ P2)"),
-            ("F2", "开关贴身跟随 (3D坐标闭环)"),
+            ("F2 / F3", "贴身跟随 / 一键拉队友"),
             ("C / 侧键2", "锁键并切人 (保持动作)"),
             ("~ (波浪键)", "开关双人同步 (P1+P2)"),
             ("R", "一键清空全部锁键"),
@@ -895,6 +900,7 @@ public sealed class MainForm : Form
             _tglSecondary.Checked = _settings.EnableSecondaryMicroControl;
             _tglSideButtons.Checked = _settings.SideButton1SwitchesPlayer;
             _tglFollowCamera.Checked = _settings.FollowCameraRotation;
+            _tglSummonTeammate.Checked = _settings.EnableSummonTeammate;
         }
         finally
         {
@@ -925,6 +931,7 @@ public sealed class MainForm : Form
         _settings.SideButton1SwitchesPlayer = _tglSideButtons.Checked;
         _settings.SideButton2LocksAndSwitches = _tglSideButtons.Checked;
         _settings.FollowCameraRotation = _tglFollowCamera.Checked;
+        _settings.EnableSummonTeammate = _tglSummonTeammate.Checked;
 
         _router.Settings = _settings;
         _settings.Save();
@@ -1016,8 +1023,12 @@ public sealed class MainForm : Form
 
         _lblMonitorTip.Text = snap.TrackingStatus switch
         {
+            TrackingStatus.Ready when snap.IsFollowEnabled && snap.IsFollowBlocked =>
+                snap.SummonEnabled
+                    ? "此处地形卡阻，跟随已暂停重试 · 按 F3 一键拉队友到身旁，或按 Tab 手动过。"
+                    : "此处地形卡阻，跟随已暂停重试 · 按 Tab 手动过，或在「手感设置」开启 F3 一键拉队友。",
             TrackingStatus.Ready when snap.IsFollowEnabled =>
-                $"3D 坐标已锁定 · 当前双人距离 {snap.CurrentCharacterDistanceMeters:F1}m（目标 {snap.FollowDistanceMeters:F1}m · 按 F2 关闭跟随）",
+                $"3D 坐标已锁定 · 当前双人距离 {snap.CurrentCharacterDistanceMeters:F1}m（目标 {snap.FollowDistanceMeters:F1}m · F2 关闭 / F3 拉回）",
             TrackingStatus.Ready =>
                 $"3D 坐标已锁定 · 当前双人距离 {snap.CurrentCharacterDistanceMeters:F1}m · 按 F2 开启贴身跟随，按 C 可锁键切人。",
             TrackingStatus.PausedOrCutscene =>
@@ -1055,6 +1066,12 @@ public sealed class MainForm : Form
     {
         if (snap.TrackingStatus == TrackingStatus.Ready)
         {
+            if (snap.IsFollowBlocked)
+            {
+                return snap.SummonEnabled
+                    ? $"{followerName} 遇复杂地形暂停 · 按 F3 一键拉回你身旁，或按 Tab 切人"
+                    : $"{followerName} 遇复杂地形暂停 · 可按 Tab 手动过或在设置开启 F3 拉队友";
+            }
             string state = snap.IsFollowerMoving ? "紧跟中" : "已贴身";
             return $"{followerName} 3D 闭环{state} · 当前距 {snap.CurrentCharacterDistanceMeters:F1}m（目标 {snap.FollowDistanceMeters:F1}m · F2 关闭）";
         }

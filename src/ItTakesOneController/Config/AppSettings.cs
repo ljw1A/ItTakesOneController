@@ -43,6 +43,9 @@ public sealed class AppSettings
     /// <summary>角色跟随时是否平滑旋转副视角朝向领跑者（默认开启）</summary>
     public bool FollowCameraRotation { get; set; } = true;
 
+    /// <summary>允许按 F3 一键将另一名角色拉回身边（默认关闭以保持绝对纯只读；仅在按下 F3 瞬间临时写入坐标，绝不修改游戏文件）</summary>
+    public bool EnableSummonTeammate { get; set; } = false;
+
     /// <summary>切换角色/模式/锁键时播放轻提示音</summary>
     public bool EnableSoundFeedback { get; set; } = true;
 
