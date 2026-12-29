@@ -13,6 +13,15 @@ public readonly record struct DualPreviewActivity(
     GamepadButtons P2Buttons,
     bool P2MouseMovedRecently);
 
+public readonly record struct RemoteCoopActivity(
+    MoveDirections LocalMove,
+    GamepadButtons LocalButtons,
+    bool LocalMouseMovedRecently,
+    bool LocalActiveRecently,
+    bool RemoteInjectedRecently,
+    long LocalPhysicalEvents,
+    long RemoteInjectedEvents);
+
 /// <summary>
 /// 全局底层键鼠拦截与统一 Raw Input 协调器：
 /// 1. 单窗口统一注册 Raw Input（键盘 + 鼠标，RIDEV_INPUTSINK | RIDEV_DEVNOTIFY）并处理热插拔；
@@ -62,6 +71,8 @@ public sealed class GlobalInputInterceptor : IDisposable
     private readonly HashSet<uint> _downHotkeyIds = [];
     // 位 0..4 = Left, Right, Middle, X1, X2；记录按下时放行给桌面的鼠标键，确保松开时成对放行不粘键
     private int _passedMouseButtonsMask;
+    // 远程同乐模式下记录按下时放行给桌面的本地物理键，确保松开时成对放行不卡键
+    private readonly HashSet<ScanKey> _passedRemoteKeys = [];
     private bool _disposed;
     private bool _leftAltTempFreeMouse;
 
@@ -76,6 +87,12 @@ public sealed class GlobalInputInterceptor : IDisposable
     private readonly HashSet<ScanKey>[] _previewKeys = [[], []];
     private readonly GamepadButtons[] _previewMouseButtons = new GamepadButtons[2];
     private readonly long[] _previewMouseMoveTick = new long[2];
+
+    // 远程串流同乐通道自检计数与最近活动时间戳（只记录脉冲，绝不记录键入内容）
+    private long _remoteLocalPhysicalEvents;
+    private long _remoteInjectedEvents;
+    private long _lastRemoteLocalTick;
+    private long _lastRemoteInjectedTick;
 
     // 实时诊断信息（双人模式仅记录槽位与隔离状态，绝不保存原始键入内容）
     private volatile string _lastDiagnostic = "等待输入事件...";
@@ -92,8 +109,11 @@ public sealed class GlobalInputInterceptor : IDisposable
     public long DualRawMousePackets => Interlocked.Read(ref _dualRawMousePackets);
     public long DualHookMouseBlocked => Interlocked.Read(ref _dualHookMouseBlocked);
 
-    /// <summary>主窗口位于「双人键鼠」标签页且前台时设为 true，仅用于界面内即时验证四设备归属预览。</summary>
+    /// <summary>主窗口位于「双人同乐·本机双键鼠」且前台时设为 true，仅用于界面内即时验证四设备归属预览。</summary>
     public volatile bool IsDualPreviewEnabled;
+
+    /// <summary>主窗口位于「双人同乐·远程串流」且前台时设为 true，用于展示本地物理与远端注入通道活动预览。</summary>
+    public volatile bool IsRemotePreviewEnabled;
 
     /// <summary>配对期间用于忽略用户点击「取消配对」按钮的那次左键。</summary>
     public Func<bool>? ShouldIgnorePairingMouseClick { get; set; }
@@ -301,6 +321,40 @@ public sealed class GlobalInputInterceptor : IDisposable
         }
     }
 
+    public RemoteCoopActivity GetRemoteCoopActivity()
+    {
+        long now = Environment.TickCount64;
+        MoveDirections localMove;
+        GamepadButtons localBtns;
+        bool mouseMoved;
+        lock (_previewLock)
+        {
+            (localMove, localBtns) = ComputePreviewForSlotNoLock(0);
+            mouseMoved = now - _previewMouseMoveTick[0] <= 260;
+        }
+
+        long lastLocal = Volatile.Read(ref _lastRemoteLocalTick);
+        long lastInjected = Volatile.Read(ref _lastRemoteInjectedTick);
+        return new RemoteCoopActivity(
+            localMove,
+            localBtns,
+            mouseMoved,
+            lastLocal != 0 && now - lastLocal <= 1500,
+            lastInjected != 0 && now - lastInjected <= 1500,
+            Interlocked.Read(ref _remoteLocalPhysicalEvents),
+            Interlocked.Read(ref _remoteInjectedEvents));
+    }
+
+    public void ResetRemoteCoopTelemetry()
+    {
+        Interlocked.Exchange(ref _remoteLocalPhysicalEvents, 0);
+        Interlocked.Exchange(ref _remoteInjectedEvents, 0);
+        Volatile.Write(ref _lastRemoteLocalTick, 0);
+        Volatile.Write(ref _lastRemoteInjectedTick, 0);
+        _passedRemoteKeys.Clear();
+        ClearPreviewState();
+    }
+
     public void ClearPreviewState()
     {
         lock (_previewLock)
@@ -418,7 +472,31 @@ public sealed class GlobalInputInterceptor : IDisposable
             return;
         }
 
-        // 2. 单人模式：保留原有非锁光标 Raw Input 位移兜底路径
+        // 2. 远程串流同乐模式：RawInputDeviceManager 已自动过滤 hDevice == 0 的 SendInput，
+        //    这里仅读取本地物理鼠标相对位移，避免 SetCursorPos 拉扯远端好友光标。
+        if (_router.IsRemoteCoopMode)
+        {
+            if (pkt.IsRelative && (pkt.DeltaX != 0 || pkt.DeltaY != 0))
+            {
+                if (ShouldInterceptGameplayInputs() && !_leftAltTempFreeMouse)
+                {
+                    _router.AddRemoteLocalMouseDelta(pkt.DeltaX, pkt.DeltaY);
+                    Interlocked.Increment(ref _remoteLocalPhysicalEvents);
+                    Volatile.Write(ref _lastRemoteLocalTick, Environment.TickCount64);
+                }
+                else if (IsRemotePreviewEnabled && IsOwnAppForeground()
+                         && (Math.Abs(pkt.DeltaX) >= 2 || Math.Abs(pkt.DeltaY) >= 2))
+                {
+                    long now = Environment.TickCount64;
+                    lock (_previewLock) _previewMouseMoveTick[0] = now;
+                    Interlocked.Increment(ref _remoteLocalPhysicalEvents);
+                    Volatile.Write(ref _lastRemoteLocalTick, now);
+                }
+            }
+            return;
+        }
+
+        // 3. 单人模式：保留原有非锁光标 Raw Input 位移兜底路径
         if (!_router.IsDualKbmMode)
         {
             if (!ShouldInterceptGameplayInputs() || _leftAltTempFreeMouse) return;
@@ -578,7 +656,7 @@ public sealed class GlobalInputInterceptor : IDisposable
             }
         }
 
-        if (matched && !_lastFocusedMatched && _router.IsDualKbmMode && _router.IsCapturing)
+        if (matched && !_lastFocusedMatched && (_router.IsDualKbmMode || _router.IsRemoteCoopMode) && _router.IsCapturing)
         {
             MarkCurrentlyHeldDualInputsWaitRelease();
         }
@@ -620,14 +698,14 @@ public sealed class GlobalInputInterceptor : IDisposable
             SyncDualBindingState();
         }
 
-        if (_router.IsDualKbmMode && !_router.IsCapturing)
+        if ((_router.IsDualKbmMode || _router.IsRemoteCoopMode) && !_router.IsCapturing)
         {
             MarkCurrentlyHeldDualInputsWaitRelease();
         }
 
         bool nowOn = _router.ToggleCapturing();
         _hasAnchor = false;
-        if (nowOn && !IsOwnAppForeground() && _router.Settings.LockCursorInGame)
+        if (nowOn && !IsOwnAppForeground() && _router.Settings.LockCursorInGame && !_router.IsRemoteCoopMode)
         {
             RecenterCursor();
         }
@@ -635,8 +713,14 @@ public sealed class GlobalInputInterceptor : IDisposable
         if (_router.IsDualKbmMode)
         {
             _lastDiagnostic = nowOn
-                ? "F12：双人双键鼠接管已开启（P1/P2 独立双柄）"
-                : "F12：双人双键鼠已暂停，恢复自由鼠标";
+                ? "F12：本机双键鼠接管已开启（P1/P2 独立双柄）"
+                : "F12：本机双键鼠已暂停，恢复自由鼠标";
+        }
+        else if (_router.IsRemoteCoopMode)
+        {
+            _lastDiagnostic = nowOn
+                ? "F12：远程同乐已开启（本地→手柄 #1 · 远端 SendInput→原生键鼠）"
+                : "F12：远程同乐已暂停，恢复自由鼠标";
         }
         else
         {
@@ -666,9 +750,16 @@ public sealed class GlobalInputInterceptor : IDisposable
 
         var info = Marshal.PtrToStructure<NativeMethods.KBDLLHOOKSTRUCT>(lParam);
 
-        // 放行软件注入的按键
+        // 放行软件注入的按键（远程同乐模式下记录远端 SendInput 通道活动脉冲，绝不记录键入内容）
         if ((info.flags & NativeMethods.LLKHF_INJECTED) != 0)
+        {
+            if (_router.IsRemoteCoopMode && isDown)
+            {
+                Interlocked.Increment(ref _remoteInjectedEvents);
+                Volatile.Write(ref _lastRemoteInjectedTick, Environment.TickCount64);
+            }
             return NativeMethods.CallNextHookEx(_keyboardHook, nCode, wParam, lParam);
+        }
 
         bool isExtended = (info.flags & NativeMethods.LLKHF_EXTENDED) != 0;
         bool altDown = (info.flags & NativeMethods.LLKHF_ALTDOWN) != 0;
@@ -734,6 +825,14 @@ public sealed class GlobalInputInterceptor : IDisposable
         if (_router.IsDualKbmMode || _binder.IsPairing)
         {
             return NativeMethods.CallNextHookEx(_keyboardHook, nCode, wParam, lParam);
+        }
+
+        // 远程串流同乐模式：
+        // - 远端 SendInput 已在上方直接放行给游戏原生键鼠；
+        // - 本地物理键盘映射键在此处 100% 吞掉并单独发往虚拟手柄 #1，实现键盘双向零串扰。
+        if (_router.IsRemoteCoopMode)
+        {
+            return HandleRemoteCoopKeyboardHook(nCode, wParam, lParam, key, vk, isDown);
         }
 
         if (!ShouldInterceptGameplayInputs())
@@ -849,9 +948,16 @@ public sealed class GlobalInputInterceptor : IDisposable
 
         var info = Marshal.PtrToStructure<NativeMethods.MSLLHOOKSTRUCT>(lParam);
 
-        // 放行软件注入的鼠标事件（包括本程序调用的 SetCursorPos）
+        // 放行软件注入的鼠标事件（远程同乐模式下记录远端 SendInput 鼠标直通脉冲）
         if ((info.flags & NativeMethods.LLMHF_INJECTED) != 0)
+        {
+            if (_router.IsRemoteCoopMode)
+            {
+                Interlocked.Increment(ref _remoteInjectedEvents);
+                Volatile.Write(ref _lastRemoteInjectedTick, Environment.TickCount64);
+            }
             return NativeMethods.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
+        }
 
         int msg = wParam.ToInt32();
 
@@ -860,6 +966,14 @@ public sealed class GlobalInputInterceptor : IDisposable
         {
             _hasAnchor = false;
             return NativeMethods.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
+        }
+
+        // 远程串流同乐模式：
+        // - 本地物理鼠标移动直接吞掉（不调用 SetCursorPos，绝不拉扯远端光标），相对位移由 Raw Input 上报；
+        // - 本地物理鼠标按键直接吞掉并映射至手柄 #1，停用鼠标侧键切人快捷操作。
+        if (_router.IsRemoteCoopMode)
+        {
+            return HandleRemoteCoopMouseHook(nCode, wParam, lParam, msg, info);
         }
 
         // 双人双键鼠模式：
@@ -963,6 +1077,183 @@ public sealed class GlobalInputInterceptor : IDisposable
         }
 
         return NativeMethods.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
+    }
+
+    private IntPtr HandleRemoteCoopKeyboardHook(int nCode, IntPtr wParam, IntPtr lParam, ScanKey key, uint vk, bool isDown)
+    {
+        bool activeIntercept = !_leftAltTempFreeMouse && ShouldInterceptGameplayInputs();
+        bool isMapped = TryMapRemoteLocalScanKey(key, vk, out var mappedKey);
+        bool isBlockedSoloKey = key == ScanKey.Tab || vk == 0x09
+                             || key == ScanKey.C || vk == 0x43
+                             || key == ScanKey.R || vk == 0x52
+                             || key == ScanKey.Grave || vk == 0xC0;
+
+        if (!isMapped && !isBlockedSoloKey)
+        {
+            if (isDown && IsRemotePreviewEnabled && IsOwnAppForeground())
+            {
+                Interlocked.Increment(ref _remoteLocalPhysicalEvents);
+                Volatile.Write(ref _lastRemoteLocalTick, Environment.TickCount64);
+            }
+            return NativeMethods.CallNextHookEx(_keyboardHook, nCode, wParam, lParam);
+        }
+
+        ScanKey trackKey = isMapped ? mappedKey : key;
+
+        if (!activeIntercept)
+        {
+            if (isDown) _passedRemoteKeys.Add(trackKey);
+            else
+            {
+                _passedRemoteKeys.Remove(trackKey);
+                if (isMapped) _router.NotifyRemoteLocalKeyReleasedWhileInactive(mappedKey);
+            }
+
+            if (IsRemotePreviewEnabled && IsOwnAppForeground())
+            {
+                if (isMapped)
+                {
+                    lock (_previewLock)
+                    {
+                        if (isDown) _previewKeys[0].Add(mappedKey);
+                        else _previewKeys[0].Remove(mappedKey);
+                    }
+                }
+                if (isDown)
+                {
+                    Interlocked.Increment(ref _remoteLocalPhysicalEvents);
+                    Volatile.Write(ref _lastRemoteLocalTick, Environment.TickCount64);
+                }
+            }
+
+            return NativeMethods.CallNextHookEx(_keyboardHook, nCode, wParam, lParam);
+        }
+
+        // 前台接管中：成对处理放行/吞键，确保切换瞬间不会卡键
+        if (isDown)
+        {
+            _passedRemoteKeys.Remove(trackKey);
+            Interlocked.Increment(ref _remoteLocalPhysicalEvents);
+            Volatile.Write(ref _lastRemoteLocalTick, Environment.TickCount64);
+            if (isMapped)
+            {
+                _router.SetRemoteLocalKey(mappedKey, true);
+                _lastDiagnostic = $"[{_cachedFgProcessName}] 远程同乐分流中 · 本地物理键鼠 → 手柄 #1";
+            }
+            return (IntPtr)1;
+        }
+        else
+        {
+            if (_passedRemoteKeys.Remove(trackKey))
+            {
+                if (isMapped) _router.NotifyRemoteLocalKeyReleasedWhileInactive(mappedKey);
+                return NativeMethods.CallNextHookEx(_keyboardHook, nCode, wParam, lParam);
+            }
+
+            if (isMapped)
+                _router.SetRemoteLocalKey(mappedKey, false);
+            return (IntPtr)1;
+        }
+    }
+
+    private IntPtr HandleRemoteCoopMouseHook(int nCode, IntPtr wParam, IntPtr lParam, int msg, NativeMethods.MSLLHOOKSTRUCT info)
+    {
+        bool activeIntercept = !_leftAltTempFreeMouse && ShouldInterceptGameplayInputs();
+        _hasAnchor = false; // 远程同乐永不调用 SetCursorPos 锚定光标，避免与远端鼠标冲突
+
+        if (msg == NativeMethods.WM_MOUSEMOVE)
+        {
+            // 吞掉本地物理鼠标传统移动（不挪动系统光标），真实相对位移由 OnRawMousePacket 独立读取
+            if (activeIntercept)
+                return (IntPtr)1;
+
+            return NativeMethods.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
+        }
+
+        if (TryDecodeMouseHookButton(msg, info.mouseData, out int bit, out bool isDown))
+        {
+            int mask = 1 << bit;
+            GamepadButtons mappedBtn = bit switch
+            {
+                0 => GamepadButtons.RightTrigger,
+                1 => GamepadButtons.LeftTrigger,
+                2 => GamepadButtons.RightThumb,
+                _ => GamepadButtons.None
+            };
+
+            if (isDown)
+            {
+                if (activeIntercept)
+                {
+                    _passedMouseButtonsMask &= ~mask;
+                    Interlocked.Increment(ref _remoteLocalPhysicalEvents);
+                    Volatile.Write(ref _lastRemoteLocalTick, Environment.TickCount64);
+                    if (mappedBtn != GamepadButtons.None)
+                        _router.SetRemoteLocalMouseButton(mappedBtn, true);
+                    return (IntPtr)1;
+                }
+
+                _passedMouseButtonsMask |= mask;
+                if (IsRemotePreviewEnabled && IsOwnAppForeground())
+                {
+                    if (mappedBtn != GamepadButtons.None)
+                    {
+                        lock (_previewLock) _previewMouseButtons[0] |= mappedBtn;
+                    }
+                    Interlocked.Increment(ref _remoteLocalPhysicalEvents);
+                    Volatile.Write(ref _lastRemoteLocalTick, Environment.TickCount64);
+                }
+                return NativeMethods.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
+            }
+            else
+            {
+                if (IsRemotePreviewEnabled && IsOwnAppForeground() && mappedBtn != GamepadButtons.None)
+                {
+                    lock (_previewLock) _previewMouseButtons[0] &= ~mappedBtn;
+                }
+
+                if ((_passedMouseButtonsMask & mask) != 0)
+                {
+                    _passedMouseButtonsMask &= ~mask;
+                    if (mappedBtn != GamepadButtons.None)
+                        _router.NotifyRemoteLocalMouseButtonReleasedWhileInactive(mappedBtn);
+                    return NativeMethods.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
+                }
+
+                if (activeIntercept)
+                {
+                    if (mappedBtn != GamepadButtons.None)
+                        _router.SetRemoteLocalMouseButton(mappedBtn, false);
+                    return (IntPtr)1;
+                }
+
+                if (mappedBtn != GamepadButtons.None)
+                    _router.NotifyRemoteLocalMouseButtonReleasedWhileInactive(mappedBtn);
+            }
+        }
+
+        return NativeMethods.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
+    }
+
+    private static bool TryMapRemoteLocalScanKey(ScanKey key, uint vk, out ScanKey canonicalKey)
+    {
+        if (key == ScanKey.W || vk == 0x57) { canonicalKey = ScanKey.W; return true; }
+        if (key == ScanKey.S || vk == 0x53) { canonicalKey = ScanKey.S; return true; }
+        if (key == ScanKey.A || vk == 0x41) { canonicalKey = ScanKey.A; return true; }
+        if (key == ScanKey.D || vk == 0x44) { canonicalKey = ScanKey.D; return true; }
+        if (key == ScanKey.Space || vk == 0x20) { canonicalKey = ScanKey.Space; return true; }
+        if (key == ScanKey.Enter || (vk == 0x0D && !key.IsExtended)) { canonicalKey = ScanKey.Enter; return true; }
+        if (key == ScanKey.Backspace || vk == 0x08) { canonicalKey = ScanKey.Backspace; return true; }
+        if (key == ScanKey.LeftShift || vk == 0xA0) { canonicalKey = ScanKey.LeftShift; return true; }
+        if (key == ScanKey.LeftCtrl || vk == 0xA2) { canonicalKey = ScanKey.LeftCtrl; return true; }
+        if (key == ScanKey.Q || vk == 0x51) { canonicalKey = ScanKey.Q; return true; }
+        if (key == ScanKey.E || vk == 0x45) { canonicalKey = ScanKey.E; return true; }
+        if (key == ScanKey.F || vk == 0x46) { canonicalKey = ScanKey.F; return true; }
+        if (key == ScanKey.G || vk == 0x47) { canonicalKey = ScanKey.G; return true; }
+        if (key == ScanKey.CapsLock || vk == 0x14) { canonicalKey = ScanKey.CapsLock; return true; }
+        if (key == ScanKey.P || vk == 0x50) { canonicalKey = ScanKey.P; return true; }
+        canonicalKey = default;
+        return false;
     }
 
     private IntPtr HandleDualMouseHook(int nCode, IntPtr wParam, IntPtr lParam, int msg, NativeMethods.MSLLHOOKSTRUCT info)

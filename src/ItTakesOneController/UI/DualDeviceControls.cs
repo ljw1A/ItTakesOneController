@@ -308,3 +308,207 @@ internal sealed class DualSlotPreviewBar : Control
         return "动作中";
     }
 }
+
+/// <summary>
+/// 远程串流同乐通道状态条：左侧来源标签 + 中部路径说明 + 右侧实时脉冲胶囊。
+/// </summary>
+internal sealed class RemoteChannelBanner : Control
+{
+    private string _tagLabel = "本地物理";
+    private string _title = "物理键鼠 → 虚拟手柄 #1";
+    private string _subtitle = "按 F12 接管后全拦截映射";
+    private string _badgeText = "待命";
+    private bool _isLive;
+    private Color _accentColor = UiTheme.CodyBlue;
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public string TagLabel
+    {
+        get => _tagLabel;
+        set { if (_tagLabel != value) { _tagLabel = value; Invalidate(); } }
+    }
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public string Title
+    {
+        get => _title;
+        set { if (_title != value) { _title = value; Invalidate(); } }
+    }
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public Color AccentColor
+    {
+        get => _accentColor;
+        set { if (_accentColor != value) { _accentColor = value; Invalidate(); } }
+    }
+
+    public RemoteChannelBanner()
+    {
+        DoubleBuffered = true;
+        SetStyle(ControlStyles.AllPaintingInWmPaint
+                 | ControlStyles.OptimizedDoubleBuffer
+                 | ControlStyles.UserPaint
+                 | ControlStyles.ResizeRedraw, true);
+        BackColor = UiTheme.CardBg;
+    }
+
+    public void UpdateChannel(string subtitle, string badgeText, bool isLive)
+    {
+        if (_subtitle == subtitle && _badgeText == badgeText && _isLive == isLive)
+            return;
+
+        _subtitle = subtitle;
+        _badgeText = badgeText;
+        _isLive = isLive;
+        Invalidate();
+    }
+
+    protected override void OnPaintBackground(PaintEventArgs e)
+    {
+        using var parentBg = new SolidBrush(Parent?.BackColor ?? UiTheme.CardBg);
+        e.Graphics.FillRectangle(parentBg, ClientRectangle);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+
+        float s = UiTheme.GetScale(this);
+        var rect = new RectangleF(0.5f, 1.5f * s, Width - 1.5f, Height - 3f * s);
+        Color fill = _isLive ? UiTheme.Blend(UiTheme.InputBg, _accentColor, 0.12f) : UiTheme.InputBg;
+        Color border = _isLive ? UiTheme.WithAlpha(_accentColor, 175) : UiTheme.BorderSubtle;
+
+        using var path = UiTheme.CreateRoundedRect(rect, 9f * s);
+        using var bg = new SolidBrush(fill);
+        g.FillPath(bg, path);
+        using var pen = new Pen(border, _isLive ? 1.3f * s : 1f);
+        g.DrawPath(pen, path);
+
+        float tagW = 60f * s;
+        float tagH = 24f * s;
+        float tagX = 10f * s;
+        float tagY = (Height - tagH) / 2f;
+        var tagRect = new RectangleF(tagX, tagY, tagW, tagH);
+        using var tagPath = UiTheme.CreateRoundedRect(tagRect, 6f * s);
+        using var tagBg = new SolidBrush(UiTheme.WithAlpha(_accentColor, 36));
+        g.FillPath(tagBg, tagPath);
+
+        using var tagFont = new Font(UiTheme.FontFamilyName, 7.9f, FontStyle.Bold);
+        using var sfCenter = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap };
+        using var tagBrush = new SolidBrush(_accentColor);
+        g.DrawString(_tagLabel, tagFont, tagBrush, tagRect, sfCenter);
+
+        using var badgeFont = new Font(UiTheme.FontFamilyName, 7.9f, FontStyle.Bold);
+        var badgeSize = g.MeasureString(_badgeText, badgeFont);
+        float badgeW = Math.Max(54f * s, badgeSize.Width + 16f * s);
+        float badgeH = 22f * s;
+        var badgeRect = new RectangleF(Width - 10f * s - badgeW, (Height - badgeH) / 2f, badgeW, badgeH);
+        using var badgePath = UiTheme.CreateRoundedRect(badgeRect, badgeH / 2f);
+        using var badgeBg = new SolidBrush(_isLive ? UiTheme.WithAlpha(_accentColor, 42) : UiTheme.SurfaceBg);
+        g.FillPath(badgeBg, badgePath);
+        using var badgeBorder = new Pen(_isLive ? UiTheme.WithAlpha(_accentColor, 155) : UiTheme.BorderSubtle, 1f);
+        g.DrawPath(badgeBorder, badgePath);
+        using var badgeBrush = new SolidBrush(_isLive ? _accentColor : UiTheme.TextMuted);
+        g.DrawString(_badgeText, badgeFont, badgeBrush, badgeRect, sfCenter);
+
+        float textLeft = tagRect.Right + 10f * s;
+        float textW = Math.Max(30f * s, badgeRect.Left - textLeft - 8f * s);
+        float mid = Height / 2f;
+
+        using var titleFont = new Font(UiTheme.FontFamilyName, 8.7f, FontStyle.Bold);
+        using var subFont = new Font(UiTheme.FontFamilyName, 7.7f, FontStyle.Regular);
+        using var sfNear = new StringFormat
+        {
+            Alignment = StringAlignment.Near,
+            LineAlignment = StringAlignment.Center,
+            Trimming = StringTrimming.EllipsisCharacter,
+            FormatFlags = StringFormatFlags.NoWrap
+        };
+        using var titleBrush = new SolidBrush(UiTheme.TextPrimary);
+        using var subBrush = new SolidBrush(_isLive ? UiTheme.TextSecondary : UiTheme.TextMuted);
+        g.DrawString(_title, titleFont, titleBrush, new RectangleF(textLeft, 4f * s, textW, mid - 3f * s), sfNear);
+        g.DrawString(_subtitle, subFont, subBrush, new RectangleF(textLeft, mid, textW, Height - mid - 4f * s), sfNear);
+    }
+}
+
+/// <summary>
+/// 远程串流同乐卡片内的紧凑步骤行（圆徽章 + 短标题 + 1 行精简说明）。
+/// </summary>
+internal sealed class RemoteStepBadgeRow : Control
+{
+    private string _num = "1";
+    private string _title = string.Empty;
+    private string _desc = string.Empty;
+    private Color _accentColor = UiTheme.SuccessGreen;
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public string StepNum { get => _num; set { _num = value; Invalidate(); } }
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public string Title { get => _title; set { _title = value; Invalidate(); } }
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public string Description { get => _desc; set { _desc = value; Invalidate(); } }
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public Color AccentColor { get => _accentColor; set { _accentColor = value; Invalidate(); } }
+
+    public RemoteStepBadgeRow()
+    {
+        DoubleBuffered = true;
+        SetStyle(ControlStyles.AllPaintingInWmPaint
+                 | ControlStyles.OptimizedDoubleBuffer
+                 | ControlStyles.UserPaint
+                 | ControlStyles.ResizeRedraw, true);
+        BackColor = UiTheme.CardBg;
+    }
+
+    protected override void OnPaintBackground(PaintEventArgs e)
+    {
+        using var parentBg = new SolidBrush(Parent?.BackColor ?? UiTheme.CardBg);
+        e.Graphics.FillRectangle(parentBg, ClientRectangle);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+
+        float s = UiTheme.GetScale(this);
+        var rect = new RectangleF(0.5f, 2f * s, Width - 1.5f, Height - 4f * s);
+        using var path = UiTheme.CreateRoundedRect(rect, 8f * s);
+        using var bg = new SolidBrush(UiTheme.SurfaceBg);
+        g.FillPath(bg, path);
+        using var border = new Pen(UiTheme.Divider, 1f);
+        g.DrawPath(border, path);
+
+        float badgeD = 22f * s;
+        float badgeX = 11f * s;
+        float badgeY = (Height - badgeD) / 2f;
+        var badgeRect = new RectangleF(badgeX, badgeY, badgeD, badgeD);
+        using var badgeBg = new SolidBrush(UiTheme.WithAlpha(_accentColor, 40));
+        g.FillEllipse(badgeBg, badgeRect);
+        using var numFont = new Font(UiTheme.FontFamilyName, 8.6f, FontStyle.Bold);
+        using var sfCenter = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+        using var numBrush = new SolidBrush(_accentColor);
+        g.DrawString(_num, numFont, numBrush, badgeRect, sfCenter);
+
+        float textLeft = badgeRect.Right + 10f * s;
+        float textW = Math.Max(40f * s, Width - textLeft - 10f * s);
+        float mid = Height / 2f;
+
+        using var titleFont = new Font(UiTheme.FontFamilyName, 8.7f, FontStyle.Bold);
+        using var descFont = new Font(UiTheme.FontFamilyName, 7.8f, FontStyle.Regular);
+        using var sfNear = new StringFormat
+        {
+            Alignment = StringAlignment.Near,
+            LineAlignment = StringAlignment.Center,
+            Trimming = StringTrimming.EllipsisCharacter,
+            FormatFlags = StringFormatFlags.NoWrap
+        };
+        using var titleBrush = new SolidBrush(UiTheme.TextPrimary);
+        using var descBrush = new SolidBrush(UiTheme.TextSecondary);
+        g.DrawString(_title, titleFont, titleBrush, new RectangleF(textLeft, 4f * s, textW, mid - 3f * s), sfNear);
+        g.DrawString(_desc, descFont, descBrush, new RectangleF(textLeft, mid, textW, Height - mid - 4f * s), sfNear);
+    }
+}

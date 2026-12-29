@@ -115,4 +115,5 @@ public sealed record RouterTelemetrySnapshot(
     OperatingMode OperatingMode = OperatingMode.SinglePlayerSwitch,
     bool DualKbmDevicesReady = false,
     bool DualKbmWaitingRelease = false,
-    string DualKbmStatusText = "");
+    string DualKbmStatusText = "",
+    int ActiveGamepadCount = 2);

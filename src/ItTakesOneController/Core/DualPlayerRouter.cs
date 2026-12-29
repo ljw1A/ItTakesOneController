@@ -101,6 +101,7 @@ public sealed class DualPlayerRouter : IDisposable
         _settings = settings.Clone();
         _settings.Clamp();
         _isCapturing = !_settings.StartInMenuFreeMode && _settings.OperatingMode == OperatingMode.SinglePlayerSwitch;
+        _sink.SetActiveGamepadCount(GetDesiredPadCountNoLock());
     }
 
     public AppSettings Settings
@@ -112,6 +113,7 @@ public sealed class DualPlayerRouter : IDisposable
             OperatingMode nextMode;
             bool needReset = false;
             bool loopRunning;
+            int desiredPads;
 
             lock (_stateLock)
             {
@@ -120,6 +122,7 @@ public sealed class DualPlayerRouter : IDisposable
                 _settings.Clamp();
                 nextMode = _settings.OperatingMode;
                 loopRunning = _loopStarted;
+                desiredPads = GetDesiredPadCountNoLock();
 
                 if (prevMode != nextMode)
                 {
@@ -128,6 +131,7 @@ public sealed class DualPlayerRouter : IDisposable
                 }
             }
 
+            SyncActiveGamepadCountSafe(desiredPads);
             if (needReset)
             {
                 ResetSinkNeutralSafe();
@@ -144,6 +148,11 @@ public sealed class DualPlayerRouter : IDisposable
     public bool IsDualKbmMode
     {
         get { lock (_stateLock) return _settings.OperatingMode == OperatingMode.DualKbm; }
+    }
+
+    public bool IsRemoteCoopMode
+    {
+        get { lock (_stateLock) return _settings.OperatingMode == OperatingMode.RemoteCoop; }
     }
 
     public bool DualKbmDevicesReady
@@ -176,6 +185,7 @@ public sealed class DualPlayerRouter : IDisposable
         bool changed;
         bool loopRunning;
         bool soundEnabled;
+        int desiredPads;
 
         lock (_stateLock)
         {
@@ -184,15 +194,21 @@ public sealed class DualPlayerRouter : IDisposable
             _settings.OperatingMode = mode;
             soundEnabled = _settings.EnableSoundFeedback;
             loopRunning = _loopStarted;
+            desiredPads = GetDesiredPadCountNoLock();
             ResetAllStateForModeSwitchNoLock();
         }
 
+        SyncActiveGamepadCountSafe(desiredPads);
         ResetSinkNeutralSafe();
         SyncWorldTrackerLifecycle(mode, loopRunning);
         AudioFeedback.Play(AudioFeedback.Cue.CapturePaused, soundEnabled);
-        StatusNotification?.Invoke(mode == OperatingMode.DualKbm
-            ? "已切换至【双人双键鼠模式】（已归零双柄并暂停接管，完成设备配对后按 F12 开始）"
-            : "已切回【单人双柄切控模式】（已归零双柄并暂停接管，按 F12 开启）");
+        string msg = mode switch
+        {
+            OperatingMode.DualKbm => "已切换至【本机双键鼠模式】（已归零双柄并暂停接管，完成设备配对后按 F12 开始）",
+            OperatingMode.RemoteCoop => "已切换至【远程串流同乐模式】（本地转手柄 #1，远端 SendInput 直通原生键鼠，进选角按 F12 开启）",
+            _ => "已切回【单人双柄切控模式】（已归零双柄并暂停接管，按 F12 开启）"
+        };
+        StatusNotification?.Invoke(msg);
     }
 
     public void SetDualDeviceStatus(bool allReady, string statusText)
@@ -377,9 +393,9 @@ public sealed class DualPlayerRouter : IDisposable
                     IncrementResetEpochAndZeroSnapshotsNoLock();
                     needSinkReset = true;
                 }
-                else if (mode == OperatingMode.DualKbm)
+                else if (mode is OperatingMode.DualKbm or OperatingMode.RemoteCoop)
                 {
-                    // 开启双人接管前清空历史鼠标累积与平滑残留，避免瞬移镜头
+                    // 开启双人/远程接管前清空历史鼠标累积与平滑残留，避免瞬移镜头
                     ResetDualMouseAccumNoLock();
                     _dualLatchedButtons[0] = GamepadButtons.None;
                     _dualLatchedButtons[1] = GamepadButtons.None;
@@ -404,21 +420,30 @@ public sealed class DualPlayerRouter : IDisposable
         if (changed)
         {
             AudioFeedback.Play(enabled ? AudioFeedback.Cue.CaptureEnabled : AudioFeedback.Cue.CapturePaused, soundEnabled);
-            string msg = mode == OperatingMode.DualKbm
-                ? (enabled ? "双人双键鼠接管已开启（P1/P2 独立双柄 · F12 切回自由鼠标）" : "双人双键鼠已暂停接管，恢复自由鼠标")
-                : (enabled ? "已开启键鼠接管 (F12 切回自由鼠标)" : "已切回自由鼠标态 (F12 开启接管)");
+            string msg = mode switch
+            {
+                OperatingMode.DualKbm => enabled
+                    ? "本机双键鼠接管已开启（P1/P2 独立双柄 · F12 切回自由鼠标）"
+                    : "本机双键鼠已暂停接管，恢复自由鼠标",
+                OperatingMode.RemoteCoop => enabled
+                    ? "远程同乐接管已开启（本地→手柄 #1，远端 SendInput→原生键鼠 · F12 暂停）"
+                    : "远程同乐已暂停接管，恢复自由鼠标",
+                _ => enabled
+                    ? "已开启键鼠接管 (F12 切回自由鼠标)"
+                    : "已切回自由鼠标态 (F12 开启接管)"
+            };
             StatusNotification?.Invoke(msg);
         }
     }
 
-    /// <summary>瞬切角色：P1 科迪 ↔ P2 小梅（双人双键鼠模式下停用）</summary>
+    /// <summary>瞬切角色：P1 科迪 ↔ P2 小梅（双人同乐模式下停用）</summary>
     public void SwitchPlayer()
     {
         ControlMode newMode;
         bool soundEnabled;
         lock (_stateLock)
         {
-            if (_settings.OperatingMode == OperatingMode.DualKbm) return;
+            if (_settings.OperatingMode != OperatingMode.SinglePlayerSwitch) return;
 
             soundEnabled = _settings.EnableSoundFeedback;
             if (_mode == ControlMode.SyncBoth)
@@ -449,13 +474,13 @@ public sealed class DualPlayerRouter : IDisposable
         StatusNotification?.Invoke(newMode == ControlMode.SinglePlayer1 ? "当前操控：P1 科迪" : "当前操控：P2 小梅");
     }
 
-    /// <summary>直接切换到指定角色（双人双键鼠模式下停用）</summary>
+    /// <summary>直接切换到指定角色（双人同乐模式下停用）</summary>
     public void SelectPlayer(PlayerSlot slot)
     {
         bool soundEnabled;
         lock (_stateLock)
         {
-            if (_settings.OperatingMode == OperatingMode.DualKbm) return;
+            if (_settings.OperatingMode != OperatingMode.SinglePlayerSwitch) return;
 
             soundEnabled = _settings.EnableSoundFeedback;
             _lastSinglePlayer = slot;
@@ -471,7 +496,7 @@ public sealed class DualPlayerRouter : IDisposable
             soundEnabled);
     }
 
-    /// <summary>锁键并瞬切（双人双键鼠模式下停用）</summary>
+    /// <summary>锁键并瞬切（双人同乐模式下停用）</summary>
     public void LockCurrentAndSwitch()
     {
         string notice;
@@ -480,7 +505,7 @@ public sealed class DualPlayerRouter : IDisposable
 
         lock (_stateLock)
         {
-            if (_settings.OperatingMode == OperatingMode.DualKbm) return;
+            if (_settings.OperatingMode != OperatingMode.SinglePlayerSwitch) return;
 
             soundEnabled = _settings.EnableSoundFeedback;
 
@@ -539,14 +564,14 @@ public sealed class DualPlayerRouter : IDisposable
         StatusNotification?.Invoke(notice);
     }
 
-    /// <summary>切换双人同步模式（双人双键鼠模式下停用）</summary>
+    /// <summary>切换双人同步模式（双人同乐模式下停用）</summary>
     public void ToggleSyncMode()
     {
         bool nowSync;
         bool soundEnabled;
         lock (_stateLock)
         {
-            if (_settings.OperatingMode == OperatingMode.DualKbm) return;
+            if (_settings.OperatingMode != OperatingMode.SinglePlayerSwitch) return;
 
             soundEnabled = _settings.EnableSoundFeedback;
             if (_mode == ControlMode.SyncBoth)
@@ -570,7 +595,7 @@ public sealed class DualPlayerRouter : IDisposable
             : $"已退出同步，恢复单控：{(_lastSinglePlayer == PlayerSlot.Player1 ? "P1 科迪" : "P2 小梅")}");
     }
 
-    /// <summary>切换 3D 闭环贴身跟随模式（双人双键鼠模式下停用）</summary>
+    /// <summary>切换 3D 闭环贴身跟随模式（双人同乐模式下停用）</summary>
     public bool ToggleFollowMode()
     {
         bool nowEnabled;
@@ -581,7 +606,7 @@ public sealed class DualPlayerRouter : IDisposable
 
         lock (_stateLock)
         {
-            if (_settings.OperatingMode == OperatingMode.DualKbm) return false;
+            if (_settings.OperatingMode != OperatingMode.SinglePlayerSwitch) return false;
 
             soundEnabled = _settings.EnableSoundFeedback;
             targetDist = _settings.FollowDistanceMeters;
@@ -626,9 +651,9 @@ public sealed class DualPlayerRouter : IDisposable
 
         lock (_stateLock)
         {
-            if (_settings.OperatingMode == OperatingMode.DualKbm)
+            if (_settings.OperatingMode != OperatingMode.SinglePlayerSwitch)
             {
-                message = "双人双键鼠模式下已停用单人跟随与拉队友功能。";
+                message = "双人同乐模式下已停用单人跟随与拉队友功能。";
                 return false;
             }
 
@@ -666,14 +691,14 @@ public sealed class DualPlayerRouter : IDisposable
         return ok;
     }
 
-    /// <summary>一键释放所有角色已锁定的按键与移动方向（双人双键鼠模式下停用）</summary>
+    /// <summary>一键释放所有角色已锁定的按键与移动方向（双人同乐模式下停用）</summary>
     public void ClearAllLocks()
     {
         bool hadAny;
         bool soundEnabled;
         lock (_stateLock)
         {
-            if (_settings.OperatingMode == OperatingMode.DualKbm) return;
+            if (_settings.OperatingMode != OperatingMode.SinglePlayerSwitch) return;
 
             soundEnabled = _settings.EnableSoundFeedback;
             hadAny = _lockedButtons[0] != GamepadButtons.None || _lockedMove[0] != MoveDirections.None
@@ -703,7 +728,7 @@ public sealed class DualPlayerRouter : IDisposable
     {
         lock (_stateLock)
         {
-            if (_settings.OperatingMode == OperatingMode.DualKbm) return;
+            if (_settings.OperatingMode != OperatingMode.SinglePlayerSwitch) return;
 
             if (isDown)
             {
@@ -727,7 +752,7 @@ public sealed class DualPlayerRouter : IDisposable
     {
         lock (_stateLock)
         {
-            if (_settings.OperatingMode == OperatingMode.DualKbm) return;
+            if (_settings.OperatingMode != OperatingMode.SinglePlayerSwitch) return;
 
             if (isDown)
             {
@@ -751,7 +776,7 @@ public sealed class DualPlayerRouter : IDisposable
     {
         lock (_stateLock)
         {
-            if (_settings.OperatingMode == OperatingMode.DualKbm) return;
+            if (_settings.OperatingMode != OperatingMode.SinglePlayerSwitch) return;
 
             if (isDown) _secondaryButtons |= button;
             else _secondaryButtons &= ~button;
@@ -762,7 +787,7 @@ public sealed class DualPlayerRouter : IDisposable
     {
         lock (_stateLock)
         {
-            if (_settings.OperatingMode == OperatingMode.DualKbm) return;
+            if (_settings.OperatingMode != OperatingMode.SinglePlayerSwitch) return;
 
             if (isDown) _secondaryMove |= dir;
             else _secondaryMove &= ~dir;
@@ -885,6 +910,75 @@ public sealed class DualPlayerRouter : IDisposable
         if (dy != 0) Interlocked.Add(ref _dualMouseDy[idx], dy);
     }
 
+    // ==================== 远程串流同乐（本地房主 → 手柄 #1）输入入口 ====================
+
+    public void SetRemoteLocalKey(ScanKey key, bool isDown)
+    {
+        if (!TryMapDualGameplayKey(key, out var dir, out var btn))
+            return;
+
+        lock (_stateLock)
+        {
+            if (_settings.OperatingMode != OperatingMode.RemoteCoop) return;
+
+            if (isDown)
+            {
+                if (_dualWaitReleaseKeys[0].Contains(key))
+                    return;
+
+                bool freshPress = _dualHeldKeys[0].Add(key);
+                if (freshPress)
+                {
+                    if (dir != MoveDirections.None) _dualLatchedMove[0] |= dir;
+                    if (btn != GamepadButtons.None) _dualLatchedButtons[0] |= btn;
+                }
+            }
+            else
+            {
+                _dualHeldKeys[0].Remove(key);
+                _dualWaitReleaseKeys[0].Remove(key);
+            }
+        }
+    }
+
+    public void SetRemoteLocalMouseButton(GamepadButtons button, bool isDown)
+    {
+        if (button != GamepadButtons.RightTrigger && button != GamepadButtons.LeftTrigger && button != GamepadButtons.RightThumb)
+            return;
+
+        lock (_stateLock)
+        {
+            if (_settings.OperatingMode != OperatingMode.RemoteCoop) return;
+
+            if (isDown)
+            {
+                if (_dualWaitReleaseMouseButtons[0].HasFlag(button))
+                    return;
+
+                bool wasDown = _dualHeldMouseButtons[0].HasFlag(button);
+                _dualHeldMouseButtons[0] |= button;
+                if (!wasDown)
+                {
+                    _dualLatchedButtons[0] |= button;
+                }
+            }
+            else
+            {
+                _dualHeldMouseButtons[0] &= ~button;
+                _dualWaitReleaseMouseButtons[0] &= ~button;
+            }
+        }
+    }
+
+    public void NotifyRemoteLocalKeyReleasedWhileInactive(ScanKey key)
+        => NotifyDualKeyReleasedWhileInactive(PlayerSlot.Player1, key);
+
+    public void NotifyRemoteLocalMouseButtonReleasedWhileInactive(GamepadButtons button)
+        => NotifyDualMouseButtonReleasedWhileInactive(PlayerSlot.Player1, button);
+
+    public void AddRemoteLocalMouseDelta(int dx, int dy)
+        => AddDualMouseDelta(PlayerSlot.Player1, dx, dy);
+
     // ==================== 200Hz 主推流步进 ====================
 
     /// <summary>单步推进状态（供 200Hz 循环与单元测试共用）</summary>
@@ -905,10 +999,38 @@ public sealed class DualPlayerRouter : IDisposable
         {
             StepDualKbm(dtSeconds, dualDx0, dualDy0, dualDx1, dualDy1);
         }
+        else if (modeSnapshot == OperatingMode.RemoteCoop)
+        {
+            StepRemoteCoop(dtSeconds, dualDx0, dualDy0);
+        }
         else
         {
             StepSinglePlayer(dtSeconds, singleDx, singleDy);
         }
+    }
+
+    private void StepRemoteCoop(double dtSeconds, int dx0, int dy0)
+    {
+        GamepadState p1;
+        long epoch;
+
+        lock (_stateLock)
+        {
+            if (!_isCapturing)
+            {
+                _dualMouseConverters[0].Reset();
+                _dualLatchedButtons[0] = GamepadButtons.None;
+                _dualLatchedMove[0] = MoveDirections.None;
+                return;
+            }
+
+            epoch = _resetEpoch;
+            p1 = BuildDualPlayerStateNoLock(0, dx0, dy0, dtSeconds, _settings.RemoteLocalMouseSensitivity);
+            _lastP1 = p1;
+            _lastP2 = GamepadState.Neutral;
+        }
+
+        SubmitDualWithEpochGuard(epoch, p1, GamepadState.Neutral);
     }
 
     private void StepDualKbm(double dtSeconds, int dx0, int dy0, int dx1, int dy1)
@@ -1117,6 +1239,21 @@ public sealed class DualPlayerRouter : IDisposable
         StatusNotification?.Invoke($"虚拟手柄输出异常，已归零并暂停接管：{ex.Message}");
     }
 
+    private int GetDesiredPadCountNoLock()
+        => _settings.OperatingMode == OperatingMode.RemoteCoop && _settings.RemoteCoopSingleGamepad ? 1 : 2;
+
+    private void SyncActiveGamepadCountSafe(int desiredCount)
+    {
+        try
+        {
+            lock (_sinkLock)
+            {
+                _sink.SetActiveGamepadCount(desiredCount);
+            }
+        }
+        catch { }
+    }
+
     private void ResetSinkNeutralSafe()
     {
         try
@@ -1164,7 +1301,8 @@ public sealed class DualPlayerRouter : IDisposable
                 _settings.OperatingMode,
                 _dualDevicesReady,
                 waitingRelease,
-                _dualStatusText);
+                _dualStatusText,
+                _sink.ActiveGamepadCount);
         }
     }
 

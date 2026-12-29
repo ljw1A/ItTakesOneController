@@ -10,18 +10,24 @@ public sealed class CoreEngineTests
     private sealed class FakeGamepadSink : IVirtualGamepadSink
     {
         public bool IsConnected { get; private set; } = true;
+        public int ActiveGamepadCount { get; private set; } = 2;
         public string StatusText => "Fake";
         public GamepadState P1 { get; private set; } = GamepadState.Neutral;
         public GamepadState P2 { get; private set; } = GamepadState.Neutral;
 
         public int GetXInputUserIndex(PlayerSlot slot) => slot == PlayerSlot.Player1 ? 0 : 1;
         public void Connect() => IsConnected = true;
-        public void Disconnect() => IsConnected = false;
+        public void Disconnect() { IsConnected = false; ActiveGamepadCount = 0; }
+        public void SetActiveGamepadCount(int count)
+        {
+            ActiveGamepadCount = Math.Clamp(count, 1, 2);
+            if (ActiveGamepadCount == 1) P2 = GamepadState.Neutral;
+        }
 
         public void SubmitState(PlayerSlot slot, GamepadState state)
         {
             if (slot == PlayerSlot.Player1) P1 = state;
-            else P2 = state;
+            else if (ActiveGamepadCount >= 2) P2 = state;
         }
 
         public void ResetAllToNeutral()
@@ -753,12 +759,14 @@ public sealed class CoreEngineTests
     private sealed class ThrowingGamepadSink : IVirtualGamepadSink
     {
         public bool IsConnected => true;
+        public int ActiveGamepadCount { get; private set; } = 2;
         public string StatusText => "Throwing";
         public bool ShouldThrow { get; set; }
         public int ResetCalls { get; private set; }
         public int GetXInputUserIndex(PlayerSlot slot) => (int)slot;
         public void Connect() { }
         public void Disconnect() { }
+        public void SetActiveGamepadCount(int count) => ActiveGamepadCount = Math.Clamp(count, 1, 2);
         public void SubmitState(PlayerSlot slot, GamepadState state)
         {
             if (ShouldThrow)
@@ -1227,16 +1235,129 @@ public sealed class CoreEngineTests
     }
 
     [Fact]
+    public void RemoteCoop_SingleGamepadToggle_IndependentSensitivity_ShortTap_AndRestoreOnModeSwitch()
+    {
+        var sink = new FakeGamepadSink();
+        var settings = new AppSettings
+        {
+            OperatingMode = OperatingMode.RemoteCoop,
+            RemoteCoopSingleGamepad = true,
+            RemoteLocalMouseSensitivity = 1.6,
+            AimSensitivityMultiplier = 0.5,
+            AntiDeadzone = 0.15,
+            ResponseExponent = 1.0,
+            MouseSmoothing = 0.85,
+            EnableSoundFeedback = false
+        };
+        using var router = new DualPlayerRouter(sink, settings);
+
+        // 启动进入远程同乐默认单手柄在线，无需四设备配对即可直接 F12 开启接管
+        Assert.Equal(1, sink.ActiveGamepadCount);
+        Assert.False(router.IsCapturing);
+        Assert.True(router.ToggleCapturing());
+        router.SetGameWindowFocused(true);
+
+        // 本地按键、短按、鼠标位移与瞄准降敏只驱动 P1，P2 保持回中
+        router.SetRemoteLocalKey(ScanKey.W, true);
+        router.SetRemoteLocalKey(ScanKey.E, true);
+        router.SetRemoteLocalKey(ScanKey.E, false); // 同帧短按
+        router.SetRemoteLocalMouseButton(GamepadButtons.RightTrigger, true);
+        router.AddRemoteLocalMouseDelta(12, 0);
+        router.Step(0.005);
+
+        Assert.Equal(32767, sink.P1.LeftThumbY);
+        Assert.True(sink.P1.Buttons.HasFlag(GamepadButtons.Y));
+        Assert.Equal(255, sink.P1.RightTrigger);
+        Assert.True(sink.P1.RightThumbX > 5000);
+        Assert.Equal(GamepadState.Neutral, sink.P2);
+
+        // 下一帧短按 E 自动释放，W 持续按住
+        router.Step(0.005);
+        Assert.False(sink.P1.Buttons.HasFlag(GamepadButtons.Y));
+        Assert.Equal(32767, sink.P1.LeftThumbY);
+
+        // 关闭「仅启用 1 只虚拟手柄」时立即恢复为 2 只手柄
+        settings.RemoteCoopSingleGamepad = false;
+        router.Settings = settings;
+        Assert.Equal(2, sink.ActiveGamepadCount);
+
+        // 切回单人模式：归零、暂停接管、恢复 2 只手柄且单人控制恢复正常
+        router.SetOperatingMode(OperatingMode.SinglePlayerSwitch);
+        Assert.Equal(2, sink.ActiveGamepadCount);
+        Assert.False(router.IsCapturing);
+        Assert.Equal(GamepadState.Neutral, sink.P1);
+    }
+
+    [Fact]
+    public void RemoteCoop_DisablesSinglePlayerFeatures_AndFocusLossWaitsForKeyRelease()
+    {
+        var tracker = new FakeWorldTracker();
+        var sink = new FakeGamepadSink();
+        var settings = new AppSettings
+        {
+            OperatingMode = OperatingMode.RemoteCoop,
+            EnableSoundFeedback = false,
+            EnableSummonTeammate = true,
+            EnableSecondaryMicroControl = true
+        };
+        using var router = new DualPlayerRouter(sink, settings, tracker);
+        Assert.True(router.ToggleCapturing());
+        router.SetGameWindowFocused(true);
+
+        var initialMode = router.Mode;
+        router.SwitchPlayer();
+        router.SelectPlayer(PlayerSlot.Player2);
+        router.LockCurrentAndSwitch();
+        router.ToggleSyncMode();
+        Assert.False(router.ToggleFollowMode());
+        Assert.False(router.SummonFollowerToLeader(out _));
+        Assert.Equal(0, tracker.SummonCalls);
+        Assert.Equal(initialMode, router.Mode);
+
+        router.SetPrimaryMove(MoveDirections.Up, true);
+        router.SetSecondaryMove(MoveDirections.Right, true);
+        router.Step(0.005);
+        Assert.Equal(GamepadState.Neutral, sink.P1);
+        Assert.Equal(GamepadState.Neutral, sink.P2);
+
+        // 失焦立即归零并等待按住的 W 松开后再恢复
+        router.SetRemoteLocalKey(ScanKey.W, true);
+        router.Step(0.005);
+        Assert.Equal(32767, sink.P1.LeftThumbY);
+
+        router.SetGameWindowFocused(false);
+        Assert.Equal(GamepadState.Neutral, sink.P1);
+        Assert.True(router.GetTelemetrySnapshot().DualKbmWaitingRelease);
+
+        router.SetGameWindowFocused(true);
+        router.SetRemoteLocalKey(ScanKey.W, true); // 未松开的重发 Down 应被拦截
+        router.Step(0.005);
+        Assert.Equal(0, sink.P1.LeftThumbY);
+
+        router.SetRemoteLocalKey(ScanKey.W, false);
+        router.SetRemoteLocalKey(ScanKey.W, true);
+        router.Step(0.005);
+        Assert.Equal(32767, sink.P1.LeftThumbY);
+    }
+
+    [Fact]
     [Trait("Category", "Hardware")]
     public void LiveViGEmBus_SmokeTest_ConnectsTwoVirtualXbox360Pads()
     {
         using var manager = new ViGEmGamepadManager();
         manager.Connect();
         Assert.True(manager.IsConnected);
+        Assert.Equal(2, manager.ActiveGamepadCount);
 
         manager.SubmitState(PlayerSlot.Player1, new GamepadState(16000, 0, 0, 0, 0, 255, GamepadButtons.A));
         manager.SubmitState(PlayerSlot.Player2, new GamepadState(-16000, 0, 0, 0, 255, 0, GamepadButtons.Y));
         Thread.Sleep(30);
+
+        // 动态切换为单手柄（远程同乐）再恢复双柄
+        manager.SetActiveGamepadCount(1);
+        Assert.Equal(1, manager.ActiveGamepadCount);
+        manager.SetActiveGamepadCount(2);
+        Assert.Equal(2, manager.ActiveGamepadCount);
 
         manager.ResetAllToNeutral();
         manager.Disconnect();

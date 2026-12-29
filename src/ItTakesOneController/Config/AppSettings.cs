@@ -7,8 +7,11 @@ public enum OperatingMode
     /// <summary>默认：单人双柄切控模式（保持原版全部功能与行为）</summary>
     SinglePlayerSwitch = 0,
 
-    /// <summary>新增：双人双键鼠独立模式（同一游戏实例原生分屏，两套键鼠同时驱动双虚拟手柄）</summary>
-    DualKbm = 1
+    /// <summary>双人同乐·本机双键鼠模式（同一游戏实例原生分屏，两套物理键鼠同时驱动双虚拟手柄）</summary>
+    DualKbm = 1,
+
+    /// <summary>双人同乐·远程串流模式（本地物理键鼠拦截映射为手柄 #1，远端 SendInput 注入键鼠直通游戏原生键鼠）</summary>
+    RemoteCoop = 2
 }
 
 /// <summary>
@@ -63,6 +66,12 @@ public sealed class AppSettings
 
     /// <summary>双人模式：P2 鼠标转右摇杆灵敏度（范围 0.2 ~ 3.5）</summary>
     public double DualP2MouseSensitivity { get; set; } = 1.15;
+
+    /// <summary>远程同乐模式：本地房主鼠标转右摇杆灵敏度（范围 0.2 ~ 3.5）</summary>
+    public double RemoteLocalMouseSensitivity { get; set; } = 1.15;
+
+    /// <summary>远程同乐模式：仅启用 1 只虚拟手柄（断开 #2，使选角界面干净显示 1 手柄 + 1 键鼠）</summary>
+    public bool RemoteCoopSingleGamepad { get; set; } = true;
 
     /// <summary>鼠标转右摇杆基础灵敏度（默认 1.0，范围 0.2 ~ 3.5）</summary>
     public double MouseSensitivity { get; set; } = 1.15;
@@ -195,6 +204,7 @@ public sealed class AppSettings
 
         DualP1MouseSensitivity = Math.Clamp(DualP1MouseSensitivity, 0.2, 3.5);
         DualP2MouseSensitivity = Math.Clamp(DualP2MouseSensitivity, 0.2, 3.5);
+        RemoteLocalMouseSensitivity = Math.Clamp(RemoteLocalMouseSensitivity, 0.2, 3.5);
         MouseSensitivity = Math.Clamp(MouseSensitivity, 0.2, 3.5);
         AimSensitivityMultiplier = Math.Clamp(AimSensitivityMultiplier, 0.2, 1.5);
         AntiDeadzone = Math.Clamp(AntiDeadzone, 0.0, 0.35);

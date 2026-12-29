@@ -120,7 +120,8 @@ public sealed class HudOverlayForm : Form
             && _snapshot.OperatingMode == snapshot.OperatingMode
             && _snapshot.DualKbmDevicesReady == snapshot.DualKbmDevicesReady
             && _snapshot.DualKbmWaitingRelease == snapshot.DualKbmWaitingRelease
-            && _snapshot.DualKbmStatusText == snapshot.DualKbmStatusText)
+            && _snapshot.DualKbmStatusText == snapshot.DualKbmStatusText
+            && _snapshot.ActiveGamepadCount == snapshot.ActiveGamepadCount)
         {
             return;
         }
@@ -157,8 +158,56 @@ public sealed class HudOverlayForm : Form
 
         bool summonEnabled = snap?.SummonEnabled == true;
         bool isDualKbm = snap?.OperatingMode == OperatingMode.DualKbm;
+        bool isRemoteCoop = snap?.OperatingMode == OperatingMode.RemoteCoop;
 
-        if (isDualKbm)
+        if (isRemoteCoop)
+        {
+            if (snap is null || !snap.IsCapturing)
+            {
+                accent = UiTheme.SuccessGreen;
+                mainText = "远程自由态";
+                subSegments =
+                [
+                    new("好友选键盘 · 本地进选角按 ", UiTheme.TextSecondary, false),
+                    new("F12", UiTheme.TextPrimary, true),
+                    new(" 用手柄 #1 选角", UiTheme.TextSecondary, false)
+                ];
+            }
+            else if (!snap.IsGameWindowFocused)
+            {
+                accent = UiTheme.TextSecondary;
+                mainText = "远程等游戏";
+                subSegments =
+                [
+                    new("切入游戏自动分流  ·  ", UiTheme.TextSecondary, false),
+                    new("F12", UiTheme.TextPrimary, true),
+                    new(" 松鼠  ·  ", UiTheme.TextSecondary, false),
+                    new("F10", UiTheme.TextPrimary, true),
+                    new(" 隐藏", UiTheme.TextSecondary, false)
+                ];
+            }
+            else
+            {
+                accent = UiTheme.SuccessGreen;
+                mainText = "远程同乐";
+                subSegments = snap.DualKbmWaitingRelease
+                    ? [
+                        new("等待松开按键恢复  ·  ", UiTheme.AmberText, true),
+                        new("Alt", UiTheme.TextPrimary, true),
+                        new(" 松鼠  ·  ", UiTheme.TextSecondary, false),
+                        new("F12", UiTheme.TextPrimary, true),
+                        new(" 暂停", UiTheme.TextSecondary, false)
+                      ]
+                    : [
+                        new("本地→手柄#1 · 远端→原生键鼠  ·  ", UiTheme.TextSecondary, false),
+                        new("Alt", UiTheme.TextPrimary, true),
+                        new(" 松鼠  ·  ", UiTheme.TextSecondary, false),
+                        new("F12", UiTheme.TextPrimary, true),
+                        new(" 暂停", UiTheme.TextSecondary, false)
+                      ];
+            }
+        }
+        else if (isDualKbm)
         {
             if (snap is null || !snap.DualKbmDevicesReady)
             {
@@ -341,7 +390,8 @@ public sealed class HudOverlayForm : Form
         float nextX = pillRect.Right + 12f * s;
         float availW = Math.Max(40f * s, Width - nextX - padX);
 
-        bool followActive = !isDualKbm && snap is not null && snap.IsCapturing && snap.IsFollowEnabled && snap.Mode != ControlMode.SyncBoth;
+        bool isCoopMode = isDualKbm || isRemoteCoop;
+        bool followActive = !isCoopMode && snap is not null && snap.IsCapturing && snap.IsFollowEnabled && snap.Mode != ControlMode.SyncBoth;
         var statusTags = new List<string>(3);
         bool hasLocks = false;
 
@@ -370,7 +420,7 @@ public sealed class HudOverlayForm : Form
             }
         }
 
-        if (!isDualKbm && snap is not null && snap.IsCapturing)
+        if (!isCoopMode && snap is not null && snap.IsCapturing)
         {
             if (snap.Player1Locks.HasAnyLock)
             {
