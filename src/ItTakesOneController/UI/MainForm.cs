@@ -480,7 +480,7 @@ public sealed class MainForm : Form
         _pillFocus = new StatusPill
         {
             Size = new Size(S(118), S(28)),
-            Text = "菜单自由态",
+            Text = "自由鼠标",
             DotColor = UiTheme.SuccessGreen,
             ForeColor = UiTheme.TextSecondary,
             Margin = new Padding(0)
@@ -1482,7 +1482,7 @@ public sealed class MainForm : Form
         optBody.Controls.Add(_tglOnlyTargetGame, 0, 0);
 
         _tglLockCursor = MakeToggle("游戏内锁光标", "按住左Alt临时释放鼠标");
-        _tglAutoReleaseOnEsc = MakeToggle("Esc 自动松鼠标", "打开游戏暂停菜单时自动释放");
+        _tglAutoReleaseOnEsc = MakeToggle("Esc 自动释放鼠标", "打开游戏暂停菜单时自动释放");
         _tglHud = MakeToggle("顶部 HUD 浮窗", "置顶穿透状态条 · F10 开关");
         _tglHudKeyHints = MakeToggle("HUD 键位速查条", "浮窗底部显示手柄↔键盘对照");
         _tglSound = MakeToggle("切控轻提示音", "切人 / 跟随 / 锁键 / 同步反馈");
@@ -1572,7 +1572,7 @@ public sealed class MainForm : Form
             _cardControl.Configure("远程同乐热键", UiTheme.SuccessGreen,
             [
                 ("F12", "本地手柄接管 ↔ 自由鼠标"),
-                ("Esc", "暂停菜单并自动松鼠标"),
+                ("Esc", "暂停菜单并释放鼠标"),
                 ("按住左 Alt", "临时释放本地自由鼠标"),
                 ("F10", "显示 / 隐藏 HUD 浮窗"),
                 ("Ctrl+Alt+F12", "紧急退出并归零手柄"),
@@ -1612,7 +1612,7 @@ public sealed class MainForm : Form
             _cardControl.Configure("双人全局热键", FollowCyan,
             [
                 ("F12", "双柄接管 ↔ 自由鼠标"),
-                ("Esc", "暂停菜单并自动松鼠标"),
+                ("Esc", "暂停菜单并释放鼠标"),
                 ("按住左 Alt", "临时释放桌面自由鼠标"),
                 ("F10", "显示 / 隐藏 HUD 浮窗"),
                 ("Ctrl+Alt+F12", "紧急退出并归零双柄"),
@@ -1646,7 +1646,7 @@ public sealed class MainForm : Form
             [
                 ("1", "先进选人界面", "保持自由鼠标，进「本地游玩 → 选择角色」", UiTheme.SuccessGreen),
                 ("2", "按 F12 开启接管", "A/D 移左侧按空格选 P1，再按 Tab 选 P2", UiTheme.CodyBlue),
-                ("3", "确认双柄图标", "确保两人均显示手柄图标，Esc 可随时松鼠", UiTheme.MayOrange)
+                ("3", "确认双柄图标", "确保两人均显示手柄图标，按 Esc 可释放鼠标", UiTheme.MayOrange)
             ]);
 
             _cardControl.Configure("核心切控热键", UiTheme.SyncPurple,
@@ -1657,7 +1657,7 @@ public sealed class MainForm : Form
                 ("~ (波浪键)", "开关双人同步 (P1+P2)"),
                 ("R", "一键清空全部锁键"),
                 ("F12", "自由鼠标 ↔ 双柄接管"),
-                ("左Alt / Esc", "临时松鼠 / 菜单自动松鼠"),
+                ("左Alt / Esc", "临时释放鼠标 / 进菜单自动释放"),
                 ("F10", "显示 / 隐藏 HUD 浮窗")
             ]);
 
@@ -2002,7 +2002,7 @@ public sealed class MainForm : Form
                 _btnToggleCapture.AccentColor = UiTheme.SuccessBtn;
                 _btnToggleCapture.HoverAccentColor = UiTheme.SuccessBtnHover;
 
-                _pillFocus.Text = "菜单自由态";
+                _pillFocus.Text = "自由鼠标";
                 _pillFocus.DotColor = UiTheme.SuccessGreen;
                 _pillFocus.ForeColor = UiTheme.TextSecondary;
                 _pillFocus.PillBg = UiTheme.CardBg;
@@ -2015,7 +2015,7 @@ public sealed class MainForm : Form
                 _lblModeTitle.ForeColor = nextDotColor;
                 _lblModeSub.Text = snap.IsGameWindowFocused
                     ? (snap.DualKbmWaitingRelease
-                        ? "已恢复焦点，等待按住的按键松开后生效 · 左Alt 临时松鼠"
+                        ? "已恢复焦点，等待按住的按键松开后生效 · 按住左Alt临时释放鼠标"
                         : "本地键鼠 → 手柄 #1 · 远端 SendInput → 原生键鼠（F12 暂停）")
                     : "已就绪，切入游戏窗口后自动拦截本地物理键鼠 → 手柄 #1";
 
@@ -2096,7 +2096,7 @@ public sealed class MainForm : Form
                 _btnToggleCapture.AccentColor = UiTheme.SuccessBtn;
                 _btnToggleCapture.HoverAccentColor = UiTheme.SuccessBtnHover;
 
-                _pillFocus.Text = "菜单自由态";
+                _pillFocus.Text = "自由鼠标";
                 _pillFocus.DotColor = UiTheme.SuccessGreen;
                 _pillFocus.ForeColor = UiTheme.TextSecondary;
                 _pillFocus.PillBg = UiTheme.CardBg;
@@ -2109,8 +2109,8 @@ public sealed class MainForm : Form
                 _lblModeTitle.ForeColor = nextDotColor;
                 _lblModeSub.Text = snap.IsGameWindowFocused
                     ? (snap.DualKbmWaitingRelease
-                        ? "已恢复焦点，等待按住的按键松开后生效 · 左Alt 临时松鼠"
-                        : "P1 / P2 同时独立控双柄 · 按住左Alt临时松鼠 · Esc/F12 释放")
+                        ? "已恢复焦点，等待按住的按键松开后生效 · 按住左Alt临时释放鼠标"
+                        : "P1 / P2 同时独立控双柄 · 按住左Alt临时释放鼠标 · Esc/F12 暂停")
                     : "已就绪，切入游戏窗口后自动进入双人双柄独立接管";
 
                 _btnToggleCapture.Text = "暂停接管";
@@ -2162,7 +2162,7 @@ public sealed class MainForm : Form
                 _btnToggleCapture.AccentColor = UiTheme.SuccessBtn;
                 _btnToggleCapture.HoverAccentColor = UiTheme.SuccessBtnHover;
 
-                _pillFocus.Text = "菜单自由态";
+                _pillFocus.Text = "自由鼠标";
                 _pillFocus.DotColor = UiTheme.SuccessGreen;
                 _pillFocus.ForeColor = UiTheme.TextSecondary;
                 _pillFocus.PillBg = UiTheme.CardBg;

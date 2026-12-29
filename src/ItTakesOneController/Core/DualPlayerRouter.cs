@@ -376,7 +376,7 @@ public sealed class DualPlayerRouter : IDisposable
             if (enabled && mode == OperatingMode.DualKbm && !_dualDevicesReady)
             {
                 rejectedReason = string.IsNullOrWhiteSpace(_dualStatusText)
-                    ? "双人四设备尚未全部就绪，请先在「双人键鼠」页完成识别。"
+                    ? "双人四设备尚未全部就绪，请先在「本机双键」页完成识别。"
                     : $"双人设备未就绪，无法开启接管：{_dualStatusText}";
             }
             else if (_isCapturing != enabled)

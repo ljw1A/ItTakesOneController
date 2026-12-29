@@ -165,7 +165,7 @@ public sealed class HudOverlayForm : Form
             if (snap is null || !snap.IsCapturing)
             {
                 accent = UiTheme.SuccessGreen;
-                mainText = "远程自由态";
+                mainText = "远程自由鼠标";
                 subSegments =
                 [
                     new("好友选键盘 · 本地进选角按 ", UiTheme.TextSecondary, false),
@@ -176,32 +176,32 @@ public sealed class HudOverlayForm : Form
             else if (!snap.IsGameWindowFocused)
             {
                 accent = UiTheme.TextSecondary;
-                mainText = "远程等游戏";
+                mainText = "等待切入游戏";
                 subSegments =
                 [
-                    new("切入游戏自动分流  ·  ", UiTheme.TextSecondary, false),
+                    new("切回游戏自动生效  ·  ", UiTheme.TextSecondary, false),
                     new("F12", UiTheme.TextPrimary, true),
-                    new(" 松鼠  ·  ", UiTheme.TextSecondary, false),
+                    new(" 暂停接管  ·  ", UiTheme.TextSecondary, false),
                     new("F10", UiTheme.TextPrimary, true),
-                    new(" 隐藏", UiTheme.TextSecondary, false)
+                    new(" 隐藏浮窗", UiTheme.TextSecondary, false)
                 ];
             }
             else
             {
                 accent = UiTheme.SuccessGreen;
-                mainText = "远程同乐";
+                mainText = "远程串流中";
                 subSegments = snap.DualKbmWaitingRelease
                     ? [
-                        new("等待松开按键恢复  ·  ", UiTheme.AmberText, true),
+                        new("松开当前按键后生效  ·  ", UiTheme.AmberText, true),
                         new("Alt", UiTheme.TextPrimary, true),
-                        new(" 松鼠  ·  ", UiTheme.TextSecondary, false),
+                        new(" 释放鼠标  ·  ", UiTheme.TextSecondary, false),
                         new("F12", UiTheme.TextPrimary, true),
                         new(" 暂停", UiTheme.TextSecondary, false)
                       ]
                     : [
                         new("本地→手柄#1 · 远端→原生键鼠  ·  ", UiTheme.TextSecondary, false),
                         new("Alt", UiTheme.TextPrimary, true),
-                        new(" 松鼠  ·  ", UiTheme.TextSecondary, false),
+                        new(" 释放鼠标  ·  ", UiTheme.TextSecondary, false),
                         new("F12", UiTheme.TextPrimary, true),
                         new(" 暂停", UiTheme.TextSecondary, false)
                       ];
@@ -212,54 +212,54 @@ public sealed class HudOverlayForm : Form
             if (snap is null || !snap.DualKbmDevicesReady)
             {
                 accent = UiTheme.AmberWarn;
-                mainText = "双人待配对";
+                mainText = "设备待配对";
                 subSegments =
                 [
-                    new("请在「双人键鼠」页完成四设备识别或插回断开设备", UiTheme.AmberText, false)
+                    new("请先在「本机双键」页完成四台设备识别或插回断开设备", UiTheme.AmberText, false)
                 ];
             }
             else if (!snap.IsCapturing)
             {
                 accent = UiTheme.SuccessGreen;
-                mainText = "双人自由态";
+                mainText = "双人自由鼠标";
                 subSegments =
                 [
                     new("四设备就绪 · 进「选择角色」后按 ", UiTheme.TextSecondary, false),
                     new("F12", UiTheme.TextPrimary, true),
-                    new(" 开启双柄独立接管", UiTheme.TextSecondary, false)
+                    new(" 开启双柄接管", UiTheme.TextSecondary, false)
                 ];
             }
             else if (!snap.IsGameWindowFocused)
             {
                 accent = UiTheme.TextSecondary;
-                mainText = "双人等游戏";
+                mainText = "等待切入游戏";
                 subSegments =
                 [
-                    new("切入游戏自动接管  ·  ", UiTheme.TextSecondary, false),
+                    new("切回游戏自动生效  ·  ", UiTheme.TextSecondary, false),
                     new("F12", UiTheme.TextPrimary, true),
-                    new(" 松鼠  ·  ", UiTheme.TextSecondary, false),
+                    new(" 暂停接管  ·  ", UiTheme.TextSecondary, false),
                     new("F10", UiTheme.TextPrimary, true),
-                    new(" 隐藏", UiTheme.TextSecondary, false)
+                    new(" 隐藏浮窗", UiTheme.TextSecondary, false)
                 ];
             }
             else
             {
                 accent = FollowCyan;
-                mainText = "双人键鼠";
+                mainText = "本机双键中";
                 subSegments = snap.DualKbmWaitingRelease
                     ? [
-                        new("等待松开按键恢复  ·  ", UiTheme.AmberText, true),
+                        new("松开当前按键后生效  ·  ", UiTheme.AmberText, true),
                         new("Alt", UiTheme.TextPrimary, true),
-                        new(" 松鼠  ·  ", UiTheme.TextSecondary, false),
+                        new(" 释放鼠标  ·  ", UiTheme.TextSecondary, false),
                         new("F12", UiTheme.TextPrimary, true),
                         new(" 暂停", UiTheme.TextSecondary, false)
                       ]
                     : [
                         new("P1+P2 双柄独立  ·  ", UiTheme.TextSecondary, false),
                         new("Alt", UiTheme.TextPrimary, true),
-                        new(" 临时松鼠  ·  ", UiTheme.TextSecondary, false),
+                        new(" 释放鼠标  ·  ", UiTheme.TextSecondary, false),
                         new("Esc", UiTheme.TextPrimary, true),
-                        new(" 菜单  ·  ", UiTheme.TextSecondary, false),
+                        new(" 进菜单  ·  ", UiTheme.TextSecondary, false),
                         new("F12", UiTheme.TextPrimary, true),
                         new(" 暂停", UiTheme.TextSecondary, false)
                       ];
@@ -286,23 +286,23 @@ public sealed class HudOverlayForm : Form
         else if (!snap.IsGameWindowFocused)
         {
             accent = UiTheme.TextSecondary;
-            mainText = "等待游戏";
+            mainText = "等待切入游戏";
             subSegments = summonEnabled
                 ? [
-                    new("切入游戏自动接管  ·  ", UiTheme.TextSecondary, false),
+                    new("切回游戏自动生效  ·  ", UiTheme.TextSecondary, false),
                     new("F3", UiTheme.AmberText, true),
                     new(" 拉队友  ·  ", UiTheme.TextSecondary, false),
                     new("F12", UiTheme.TextPrimary, true),
-                    new(" 松鼠  ·  ", UiTheme.TextSecondary, false),
+                    new(" 暂停接管  ·  ", UiTheme.TextSecondary, false),
                     new("F10", UiTheme.TextPrimary, true),
                     new(" 隐藏", UiTheme.TextSecondary, false)
                   ]
                 : [
-                    new("切入游戏自动接管  ·  ", UiTheme.TextSecondary, false),
+                    new("切回游戏自动生效  ·  ", UiTheme.TextSecondary, false),
                     new("F12", UiTheme.TextPrimary, true),
-                    new(" 松鼠  ·  ", UiTheme.TextSecondary, false),
+                    new(" 暂停接管  ·  ", UiTheme.TextSecondary, false),
                     new("F10", UiTheme.TextPrimary, true),
-                    new(" 隐藏", UiTheme.TextSecondary, false)
+                    new(" 隐藏浮窗", UiTheme.TextSecondary, false)
                   ];
         }
         else
@@ -333,7 +333,7 @@ public sealed class HudOverlayForm : Form
                             new("R", UiTheme.AmberText, true),
                             new(" 清锁  ·  ", UiTheme.TextSecondary, false),
                             new("F12", UiTheme.TextPrimary, true),
-                            new(" 松鼠", UiTheme.TextSecondary, false)
+                            new(" 暂停", UiTheme.TextSecondary, false)
                           ]
                         : [
                             new("~", UiTheme.SyncPurple, true),
@@ -343,7 +343,7 @@ public sealed class HudOverlayForm : Form
                             new("R", UiTheme.AmberText, true),
                             new(" 清锁  ·  ", UiTheme.TextSecondary, false),
                             new("F12", UiTheme.TextPrimary, true),
-                            new(" 松鼠标", UiTheme.TextSecondary, false)
+                            new(" 暂停接管", UiTheme.TextSecondary, false)
                           ];
                     break;
             }
@@ -490,7 +490,7 @@ public sealed class HudOverlayForm : Form
             new("~", UiTheme.SyncPurple, true),
             new(" 同步  ·  ", UiTheme.TextSecondary, false),
             new("Alt", UiTheme.TextPrimary, true),
-            new(" 松鼠", UiTheme.TextSecondary, false)
+            new(" 释放鼠标", UiTheme.TextSecondary, false)
           ]
         : [
             new("Tab", UiTheme.CodyBlue, true),
@@ -502,7 +502,7 @@ public sealed class HudOverlayForm : Form
             new("~", UiTheme.SyncPurple, true),
             new(" 同步  ·  ", UiTheme.TextSecondary, false),
             new("Alt", UiTheme.TextPrimary, true),
-            new(" 松鼠", UiTheme.TextSecondary, false)
+            new(" 释放鼠标", UiTheme.TextSecondary, false)
           ];
 
     private static void DrawRichSegments(Graphics g, RichSegment[] segments, float startX, float rowH, float maxW, Font regularFont, Font boldFont)
