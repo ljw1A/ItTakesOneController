@@ -5,7 +5,7 @@ using ItTakesOneController.Input;
 namespace ItTakesOneController.UI;
 
 /// <summary>
-/// 主控面板（Fluent 暗色高 DPI 现代版式 · 零冗余 · 零截断 · 四标签页清晰分栏）。
+/// 主控面板（Fluent 暗色高 DPI 现代版式 · 零冗余 · 零截断 · 五标签页清晰分栏）。
 /// </summary>
 public sealed class MainForm : Form
 {
@@ -43,17 +43,8 @@ public sealed class MainForm : Form
     private Label _lblMonitorTip = null!;
     private ModernButton _btnMonitorJump = null!;
 
-    // 页 2：双人同乐（统一模式切换 + 本机双键鼠 / 远程串流双子视图）
-    private Label _lblCoopModeTitle = null!;
-    private Label _lblCoopModeDesc = null!;
-    private ModernButton _btnModeSolo = null!;
-    private ModernButton _btnModeDualKbm = null!;
-    private ModernButton _btnModeRemote = null!;
-    private Panel _panelLocalDualKbm = null!;
-    private Panel _panelRemoteCoop = null!;
-    private OperatingMode _coopSubView = OperatingMode.RemoteCoop;
-
-    // 页 2A：本机双键鼠
+    // 页 2：本机双键（原生分屏双键鼠）
+    private ModernToggleRow _tglDualKbmMode = null!;
     private ModernButton _btnDualPair = null!;
     private ModernButton _btnDualSwapKbd = null!;
     private ModernButton _btnDualSwapMouse = null!;
@@ -70,14 +61,15 @@ public sealed class MainForm : Form
     private Label _lblDualStatus = null!;
     private Label _lblDualIsolationHint = null!;
 
-    // 页 2B：远程串流同乐
-    private RemoteChannelBanner _remoteLocalChannel = null!;
-    private RemoteChannelBanner _remoteInjectedChannel = null!;
+    // 页 3：远程串流（本地手柄 #1 + 远端原生键鼠）
+    private ModernToggleRow _tglRemoteCoopMode = null!;
+    private RemoteFlowHeroCard _remoteLocalHero = null!;
+    private RemoteFlowHeroCard _remoteGuestHero = null!;
     private DualSlotPreviewBar _remoteLocalPreview = null!;
+    private RemoteTraitChipBar _remoteGuestTraits = null!;
     private ModernToggleRow _tglRemoteSinglePad = null!;
     private ModernSliderRow _sldRemoteSens = null!;
     private Label _lblRemoteDiagMain = null!;
-    private Label _lblRemoteDiagSub = null!;
 
     // 页 3：手感设置
     private ModernSliderRow _sldSens = null!;
@@ -118,9 +110,6 @@ public sealed class MainForm : Form
     {
         AutoScaleMode = AutoScaleMode.None;
         _settings = AppSettings.Load();
-        _coopSubView = _settings.OperatingMode == OperatingMode.DualKbm
-            ? OperatingMode.DualKbm
-            : OperatingMode.RemoteCoop;
         _worldTracker = new GameMemoryReader(_gamepadManager.GetXInputUserIndex);
         _router = new DualPlayerRouter(_gamepadManager, _settings, _worldTracker);
         _interceptor = new GlobalInputInterceptor(_router);
@@ -329,7 +318,8 @@ public sealed class MainForm : Form
         _pages =
         [
             BuildMonitorPage(),
-            BuildCoopPage(),
+            BuildDualKbmPage(),
+            BuildRemoteCoopPage(),
             BuildSettingsPage(),
             BuildGuidePage()
         ];
@@ -458,14 +448,14 @@ public sealed class MainForm : Form
             BackColor = UiTheme.CanvasBg,
             Margin = new Padding(0, S(2), 0, S(4))
         };
-        strip.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(444)));
+        strip.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(510)));
         strip.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         strip.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
         _tabBar = new SegmentedTabBar
         {
             Dock = DockStyle.Fill,
-            Tabs = ["双柄监控", "双人同乐", "手感设置", "键位攻略"]
+            Tabs = ["双柄监控", "本机双键", "远程串流", "手感设置", "键位攻略"]
         };
         _tabBar.SelectedIndexChanged += (_, _) => ShowTabPage(_tabBar.SelectedIndex);
         strip.Controls.Add(_tabBar, 0, 0);
@@ -513,9 +503,8 @@ public sealed class MainForm : Form
 
     private void UpdatePreviewFlags()
     {
-        bool onCoopTab = _tabBar.SelectedIndex == 1;
-        _interceptor.IsDualPreviewEnabled = onCoopTab && _router.IsDualKbmMode;
-        _interceptor.IsRemotePreviewEnabled = onCoopTab && _router.IsRemoteCoopMode;
+        _interceptor.IsDualPreviewEnabled = _tabBar.SelectedIndex == 1 && _router.IsDualKbmMode;
+        _interceptor.IsRemotePreviewEnabled = _tabBar.SelectedIndex == 2 && _router.IsRemoteCoopMode;
         if (!_interceptor.IsDualPreviewEnabled && !_interceptor.IsRemotePreviewEnabled)
             _interceptor.ClearPreviewState();
     }
@@ -635,8 +624,8 @@ public sealed class MainForm : Form
             AccentColor = FollowCyan,
             Margin = new Padding(0, 0, S(6), 0)
         };
-        btnGoPair.Click += (_, _) => { _coopSubView = OperatingMode.DualKbm; _tabBar.SelectedIndex = 1; SyncCoopSubViewVisibility(); };
-        _toolTip.SetToolTip(btnGoPair, "前往「双人同乐 → 本机双键鼠」识别或单独互换键盘/鼠标");
+        btnGoPair.Click += (_, _) => _tabBar.SelectedIndex = 1;
+        _toolTip.SetToolTip(btnGoPair, "前往「本机双键」页识别或单独互换键盘/鼠标");
 
         var btnSwapDual = new ModernButton
         {
@@ -648,7 +637,7 @@ public sealed class MainForm : Form
             Margin = new Padding(S(4), 0, S(4), 0)
         };
         btnSwapDual.Click += (_, _) => SwapDualPlayersAndSave();
-        _toolTip.SetToolTip(btnSwapDual, "整组互换 P1 与 P2 的键盘和鼠标绑定（单独互换键盘或鼠标请到「双人同乐」页）");
+        _toolTip.SetToolTip(btnSwapDual, "整组互换 P1 与 P2 的键盘和鼠标绑定（单独互换键盘或鼠标请到「本机双键」页）");
 
         var btnBackSoloFromDual = new ModernButton
         {
@@ -688,8 +677,8 @@ public sealed class MainForm : Form
             AccentColor = UiTheme.SuccessGreen,
             Margin = new Padding(0, 0, S(6), 0)
         };
-        btnGoRemote.Click += (_, _) => { _coopSubView = OperatingMode.RemoteCoop; _tabBar.SelectedIndex = 1; SyncCoopSubViewVisibility(); };
-        _toolTip.SetToolTip(btnGoRemote, "前往「双人同乐 → 远程串流」查看通道自检与调整灵敏度");
+        btnGoRemote.Click += (_, _) => _tabBar.SelectedIndex = 2;
+        _toolTip.SetToolTip(btnGoRemote, "前往「远程串流」页查看通道自检与调整灵敏度");
 
         var btnSwitchToLocalDual = new ModernButton
         {
@@ -788,7 +777,12 @@ public sealed class MainForm : Form
             Font = new Font(UiTheme.FontFamilyName, 8.4f, FontStyle.Bold),
             Margin = new Padding(S(6), S(2), 0, S(2))
         };
-        _btnMonitorJump.Click += (_, _) => _tabBar.SelectedIndex = _router.OperatingMode == OperatingMode.SinglePlayerSwitch ? 3 : 1;
+        _btnMonitorJump.Click += (_, _) => _tabBar.SelectedIndex = _router.OperatingMode switch
+        {
+            OperatingMode.DualKbm => 1,
+            OperatingMode.RemoteCoop => 2,
+            _ => 4
+        };
 
         tipGrid.Controls.Add(_lblMonitorTip, 0, 0);
         tipGrid.Controls.Add(_btnMonitorJump, 1, 0);
@@ -798,164 +792,10 @@ public sealed class MainForm : Form
         return page;
     }
 
-    // ==================== 页 2：双人同乐（本机双键鼠 / 远程串流） ====================
-    private Panel BuildCoopPage()
+    // ==================== 页 2：本机双键（原版舒展单行顶栏布局） ====================
+    private Panel BuildDualKbmPage()
     {
         var page = new Panel { BackColor = UiTheme.CanvasBg };
-        var grid = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            BackColor = UiTheme.CanvasBg,
-            ColumnCount = 1,
-            RowCount = 2
-        };
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, S(58))); // 顶部三态工作模式切换条
-        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));    // 下方子模式内容区（本机双键鼠 / 远程串流）
-        page.Controls.Add(grid);
-
-        // 顶部工作模式切换卡
-        var modeCard = new RoundedCard
-        {
-            Dock = DockStyle.Fill,
-            CornerRadius = 11f,
-            Margin = new Padding(0, 0, 0, S(8)),
-            Padding = UiTheme.ScalePadding(this, 14, 6, 12, 6)
-        };
-        var modeGrid = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            BackColor = UiTheme.CardBg,
-            ColumnCount = 2,
-            RowCount = 1
-        };
-        modeGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        modeGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(356)));
-        modeGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-
-        var modeText = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            BackColor = UiTheme.CardBg,
-            ColumnCount = 1,
-            RowCount = 2
-        };
-        modeText.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        modeText.RowStyles.Add(new RowStyle(SizeType.Percent, 54));
-        modeText.RowStyles.Add(new RowStyle(SizeType.Percent, 46));
-
-        _lblCoopModeTitle = new Label
-        {
-            Dock = DockStyle.Fill,
-            Text = "工作模式：单人双柄切控（默认）",
-            Font = new Font(UiTheme.FontFamilyName, 9.2f, FontStyle.Bold),
-            ForeColor = UiTheme.TextPrimary,
-            TextAlign = ContentAlignment.MiddleLeft,
-            AutoEllipsis = true,
-            BackColor = UiTheme.CardBg
-        };
-        _lblCoopModeDesc = new Label
-        {
-            Dock = DockStyle.Fill,
-            Text = "点击右侧即可切换「本机双键鼠」或「远程串流同乐」",
-            Font = new Font(UiTheme.FontFamilyName, 7.9f),
-            ForeColor = UiTheme.TextMuted,
-            TextAlign = ContentAlignment.MiddleLeft,
-            AutoEllipsis = true,
-            BackColor = UiTheme.CardBg
-        };
-        modeText.Controls.Add(_lblCoopModeTitle, 0, 0);
-        modeText.Controls.Add(_lblCoopModeDesc, 0, 1);
-
-        var modeButtons = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            BackColor = UiTheme.CardBg,
-            ColumnCount = 3,
-            RowCount = 1,
-            Padding = new Padding(S(8), S(3), 0, S(3))
-        };
-        for (int i = 0; i < 3; i++)
-            modeButtons.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.333f));
-        modeButtons.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-
-        _btnModeSolo = new ModernButton
-        {
-            Dock = DockStyle.Fill,
-            Text = "单人切控",
-            ShowLeadingDot = false,
-            UseElevatedSurface = true,
-            AccentColor = UiTheme.CodyBlue,
-            CornerRadius = 8f,
-            Font = new Font(UiTheme.FontFamilyName, 8.5f, FontStyle.Bold),
-            Margin = new Padding(0, 0, S(4), 0)
-        };
-        _btnModeSolo.Click += (_, _) => SwitchOperatingMode(OperatingMode.SinglePlayerSwitch);
-        _toolTip.SetToolTip(_btnModeSolo, "切回默认单人模式：一套键鼠 Tab 瞬切、F2 3D 跟随、C 锁键切人、~ 同步");
-
-        _btnModeDualKbm = new ModernButton
-        {
-            Dock = DockStyle.Fill,
-            Text = "本机双键鼠",
-            ShowLeadingDot = false,
-            UseElevatedSurface = true,
-            AccentColor = FollowCyan,
-            CornerRadius = 8f,
-            Font = new Font(UiTheme.FontFamilyName, 8.5f, FontStyle.Bold),
-            Margin = new Padding(S(2), 0, S(2), 0)
-        };
-        _btnModeDualKbm.Click += (_, _) =>
-        {
-            _coopSubView = OperatingMode.DualKbm;
-            SwitchOperatingMode(OperatingMode.DualKbm);
-        };
-        _toolTip.SetToolTip(_btnModeDualKbm, "同一台电脑接两套实体键盘鼠标，分别控制虚拟手柄 #1 与 #2");
-
-        _btnModeRemote = new ModernButton
-        {
-            Dock = DockStyle.Fill,
-            Text = "远程串流",
-            ShowLeadingDot = false,
-            UseElevatedSurface = true,
-            AccentColor = UiTheme.SuccessGreen,
-            CornerRadius = 8f,
-            Font = new Font(UiTheme.FontFamilyName, 8.5f, FontStyle.Bold),
-            Margin = new Padding(S(4), 0, 0, 0)
-        };
-        _btnModeRemote.Click += (_, _) =>
-        {
-            _coopSubView = OperatingMode.RemoteCoop;
-            SwitchOperatingMode(OperatingMode.RemoteCoop);
-        };
-        _toolTip.SetToolTip(_btnModeRemote, "远程串流同乐：本地物理键鼠全拦截转手柄 #1，远端 SendInput 注入直通游戏原生键鼠（免驱动零串扰）");
-
-        modeButtons.Controls.Add(_btnModeSolo, 0, 0);
-        modeButtons.Controls.Add(_btnModeDualKbm, 1, 0);
-        modeButtons.Controls.Add(_btnModeRemote, 2, 0);
-
-        modeGrid.Controls.Add(modeText, 0, 0);
-        modeGrid.Controls.Add(modeButtons, 1, 0);
-        modeCard.Controls.Add(modeGrid);
-        grid.Controls.Add(modeCard, 0, 0);
-
-        // 下方子视图容器
-        var subHost = new Panel { Dock = DockStyle.Fill, BackColor = UiTheme.CanvasBg };
-        _panelLocalDualKbm = BuildLocalDualKbmSubView();
-        _panelLocalDualKbm.Dock = DockStyle.Fill;
-        _panelRemoteCoop = BuildRemoteCoopSubView();
-        _panelRemoteCoop.Dock = DockStyle.Fill;
-
-        subHost.Controls.Add(_panelLocalDualKbm);
-        subHost.Controls.Add(_panelRemoteCoop);
-        grid.Controls.Add(subHost, 0, 1);
-
-        SyncCoopSubViewVisibility();
-        return page;
-    }
-
-    private Panel BuildLocalDualKbmSubView()
-    {
-        var panel = new Panel { BackColor = UiTheme.CanvasBg };
         var grid = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
@@ -964,18 +804,52 @@ public sealed class MainForm : Form
             RowCount = 3
         };
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, S(42)));  // 1. 五枚配对与独立互换按钮
-        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));     // 2. 左右对称 P1 / P2 设备卡
-        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, S(58)));  // 3. 配对引导与输入隔离状态卡
-        panel.Controls.Add(grid);
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, S(60)));  // 1. 模式开关 + 5 个操作按钮
+        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));     // 2. 左右对称 P1 / P2 设备与灵敏度卡片
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, S(64)));  // 3. 配对引导 / 诊断提示条
+        page.Controls.Add(grid);
+
+        // 顶部模式切换与快捷操作卡（100% 保持原版清爽单行比例）
+        var topCard = new RoundedCard
+        {
+            Dock = DockStyle.Fill,
+            CornerRadius = 11f,
+            Margin = new Padding(0, 0, 0, S(8)),
+            Padding = UiTheme.ScalePadding(this, 12, 6, 12, 6)
+        };
+        var topGrid = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            BackColor = UiTheme.CardBg,
+            ColumnCount = 2,
+            RowCount = 1
+        };
+        topGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        topGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(446)));
+        topGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+        _tglDualKbmMode = new ModernToggleRow
+        {
+            Dock = DockStyle.Fill,
+            BackColor = UiTheme.CardBg,
+            Title = "双人双键鼠模式",
+            Subtitle = "原生分屏 · 同键位独立控双柄",
+            OnColor = FollowCyan
+        };
+        _tglDualKbmMode.CheckedChanged += (_, _) =>
+        {
+            if (_loadingSettings) return;
+            SwitchOperatingMode(_tglDualKbmMode.Checked ? OperatingMode.DualKbm : OperatingMode.SinglePlayerSwitch);
+        };
+        _toolTip.SetToolTip(_tglDualKbmMode, "开启后停用单人切换/跟随/锁键/侧键（与远程串流互斥）；关闭立即归零双柄并恢复单人切控模式");
 
         var btnStrip = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
-            BackColor = UiTheme.CanvasBg,
+            BackColor = UiTheme.CardBg,
             ColumnCount = 5,
             RowCount = 1,
-            Margin = new Padding(0, 0, 0, S(6))
+            Padding = new Padding(S(8), S(4), 0, S(4))
         };
         for (int i = 0; i < 5; i++)
             btnStrip.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 20f));
@@ -989,8 +863,8 @@ public sealed class MainForm : Form
             UseElevatedSurface = true,
             AccentColor = FollowCyan,
             CornerRadius = 8f,
-            Font = new Font(UiTheme.FontFamilyName, 8.6f, FontStyle.Bold),
-            Margin = new Padding(0, 0, S(5), 0)
+            Font = new Font(UiTheme.FontFamilyName, 8.3f, FontStyle.Bold),
+            Margin = new Padding(0, 0, S(4), 0)
         };
         _btnDualPair.Click += (_, _) =>
         {
@@ -1015,8 +889,8 @@ public sealed class MainForm : Form
             UseElevatedSurface = true,
             AccentColor = UiTheme.CodyBlue,
             CornerRadius = 8f,
-            Font = new Font(UiTheme.FontFamilyName, 8.6f, FontStyle.Bold),
-            Margin = new Padding(S(3), 0, S(3), 0)
+            Font = new Font(UiTheme.FontFamilyName, 8.3f, FontStyle.Bold),
+            Margin = new Padding(S(2), 0, S(2), 0)
         };
         _btnDualSwapKbd.Click += (_, _) => SwapDualKeyboardsAndSave();
         _toolTip.SetToolTip(_btnDualSwapKbd, "仅互换 P1 与 P2 的键盘绑定，两只鼠标归属保持不变");
@@ -1029,8 +903,8 @@ public sealed class MainForm : Form
             UseElevatedSurface = true,
             AccentColor = UiTheme.MayOrange,
             CornerRadius = 8f,
-            Font = new Font(UiTheme.FontFamilyName, 8.6f, FontStyle.Bold),
-            Margin = new Padding(S(3), 0, S(3), 0)
+            Font = new Font(UiTheme.FontFamilyName, 8.3f, FontStyle.Bold),
+            Margin = new Padding(S(2), 0, S(2), 0)
         };
         _btnDualSwapMouse.Click += (_, _) => SwapDualMiceAndSave();
         _toolTip.SetToolTip(_btnDualSwapMouse, "仅互换 P1 与 P2 的鼠标绑定，两把键盘归属保持不变");
@@ -1043,8 +917,8 @@ public sealed class MainForm : Form
             UseElevatedSurface = true,
             AccentColor = UiTheme.SyncPurple,
             CornerRadius = 8f,
-            Font = new Font(UiTheme.FontFamilyName, 8.6f, FontStyle.Bold),
-            Margin = new Padding(S(3), 0, S(3), 0)
+            Font = new Font(UiTheme.FontFamilyName, 8.3f, FontStyle.Bold),
+            Margin = new Padding(S(2), 0, S(2), 0)
         };
         _btnDualSwap.Click += (_, _) => SwapDualPlayersAndSave();
         _toolTip.SetToolTip(_btnDualSwap, "同时整组互换 P1 与 P2 的键盘和鼠标绑定");
@@ -1057,8 +931,8 @@ public sealed class MainForm : Form
             UseElevatedSurface = true,
             AccentColor = UiTheme.AmberWarn,
             CornerRadius = 8f,
-            Font = new Font(UiTheme.FontFamilyName, 8.6f, FontStyle.Bold),
-            Margin = new Padding(S(5), 0, 0, 0)
+            Font = new Font(UiTheme.FontFamilyName, 8.3f, FontStyle.Bold),
+            Margin = new Padding(S(4), 0, 0, 0)
         };
         _btnDualReset.Click += (_, _) =>
         {
@@ -1073,7 +947,11 @@ public sealed class MainForm : Form
         btnStrip.Controls.Add(_btnDualSwapMouse, 2, 0);
         btnStrip.Controls.Add(_btnDualSwap, 3, 0);
         btnStrip.Controls.Add(_btnDualReset, 4, 0);
-        grid.Controls.Add(btnStrip, 0, 0);
+
+        topGrid.Controls.Add(_tglDualKbmMode, 0, 0);
+        topGrid.Controls.Add(btnStrip, 1, 0);
+        topCard.Controls.Add(topGrid);
+        grid.Controls.Add(topCard, 0, 0);
 
         var pairGrid = new TableLayoutPanel
         {
@@ -1117,7 +995,7 @@ public sealed class MainForm : Form
         {
             Dock = DockStyle.Fill,
             CornerRadius = 11f,
-            Padding = UiTheme.ScalePadding(this, 14, 6, 14, 6)
+            Padding = UiTheme.ScalePadding(this, 14, 7, 14, 7)
         };
         var statusStack = new TableLayoutPanel
         {
@@ -1127,14 +1005,14 @@ public sealed class MainForm : Form
             RowCount = 2
         };
         statusStack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        statusStack.RowStyles.Add(new RowStyle(SizeType.Percent, 55));
-        statusStack.RowStyles.Add(new RowStyle(SizeType.Percent, 45));
+        statusStack.RowStyles.Add(new RowStyle(SizeType.Percent, 56));
+        statusStack.RowStyles.Add(new RowStyle(SizeType.Percent, 44));
 
         _lblDualStatus = new Label
         {
             Dock = DockStyle.Fill,
             Text = "点击「开始配对」，依次完成 P1 键盘(W) → P1 鼠标(左击) → P2 键盘(W) → P2 鼠标(左击)",
-            Font = new Font(UiTheme.FontFamilyName, 8.6f, FontStyle.Bold),
+            Font = new Font(UiTheme.FontFamilyName, 8.7f, FontStyle.Bold),
             ForeColor = UiTheme.TextPrimary,
             TextAlign = ContentAlignment.MiddleLeft,
             AutoEllipsis = true,
@@ -1144,7 +1022,7 @@ public sealed class MainForm : Form
         {
             Dock = DockStyle.Fill,
             Text = "输入隔离：双鼠标已由底层钩子阻断传统消息；无过滤驱动下原始键盘透传以保留设备区分（远程开黑建议用「远程串流」）。",
-            Font = new Font(UiTheme.FontFamilyName, 7.8f),
+            Font = new Font(UiTheme.FontFamilyName, 7.9f),
             ForeColor = UiTheme.TextMuted,
             TextAlign = ContentAlignment.MiddleLeft,
             AutoEllipsis = true,
@@ -1153,30 +1031,56 @@ public sealed class MainForm : Form
         _toolTip.SetToolTip(
             _lblDualIsolationHint,
             "本机免驱动双键鼠模式下，鼠标移动/点击由底层钩子阻断，键盘按键透传给 Raw Input 区分设备；\n" +
-            "若你是远程串流（SendInput 注入）双人联机，切换到上方「远程串流」模式即可免驱动实现键盘+鼠标双向 0 串扰。");
+            "若你是远程串流（SendInput 注入）双人联机，切换到「远程串流」标签页即可免驱动实现键盘+鼠标双向 0 串扰。");
 
         statusStack.Controls.Add(_lblDualStatus, 0, 0);
         statusStack.Controls.Add(_lblDualIsolationHint, 0, 1);
         statusCard.Controls.Add(statusStack);
         grid.Controls.Add(statusCard, 0, 2);
 
-        return panel;
+        return page;
     }
 
-    private Panel BuildRemoteCoopSubView()
+    // ==================== 页 3：远程串流（本地手柄 #1 + 远端原生键鼠） ====================
+    private Panel BuildRemoteCoopPage()
     {
-        var panel = new Panel { BackColor = UiTheme.CanvasBg };
+        var page = new Panel { BackColor = UiTheme.CanvasBg };
         var grid = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
             BackColor = UiTheme.CanvasBg,
             ColumnCount = 1,
-            RowCount = 2
+            RowCount = 3
         };
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));     // 左右对称：本地房主 / 远端好友
-        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, S(60)));  // 底部通道自检诊断栏
-        panel.Controls.Add(grid);
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, S(60)));  // 1. 远程串流总开关（与本机双键顶栏等高）
+        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));     // 2. 左右完全对称图形化通道卡片
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, S(50)));  // 3. 底部极简单行提示 + 键位攻略跳转
+        page.Controls.Add(grid);
+
+        var topCard = new RoundedCard
+        {
+            Dock = DockStyle.Fill,
+            CornerRadius = 11f,
+            Margin = new Padding(0, 0, 0, S(8)),
+            Padding = UiTheme.ScalePadding(this, 14, 6, 14, 6)
+        };
+        _tglRemoteCoopMode = new ModernToggleRow
+        {
+            Dock = DockStyle.Fill,
+            BackColor = UiTheme.CardBg,
+            Title = "远程串流同乐模式",
+            Subtitle = "本地物理键鼠 → 手柄 #1 · 远端 SendInput 直通原生键鼠（免驱动零串扰）",
+            OnColor = UiTheme.SuccessGreen
+        };
+        _tglRemoteCoopMode.CheckedChanged += (_, _) =>
+        {
+            if (_loadingSettings) return;
+            SwitchOperatingMode(_tglRemoteCoopMode.Checked ? OperatingMode.RemoteCoop : OperatingMode.SinglePlayerSwitch);
+        };
+        _toolTip.SetToolTip(_tglRemoteCoopMode, "开启后自动停用单人切控与本机双键鼠模式；关闭即恢复默认单人模式并自动恢复双虚拟手柄");
+        topCard.Controls.Add(_tglRemoteCoopMode);
+        grid.Controls.Add(topCard, 0, 0);
 
         var cardsGrid = new TableLayoutPanel
         {
@@ -1191,214 +1095,200 @@ public sealed class MainForm : Form
         cardsGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
         // 左卡：本地房主（物理键鼠 → 虚拟手柄 #1）
-        var hostCard = CreateSectionCard("本地房主 · 虚拟手柄 #1", UiTheme.CodyBlue);
+        var hostCard = CreateSectionCard("本地房主 · 手柄 #1", UiTheme.CodyBlue);
         hostCard.Margin = new Padding(0, 0, S(7), 0);
-        hostCard.Padding = UiTheme.ScalePadding(this, 14, 46, 14, 10);
+        hostCard.Padding = UiTheme.ScalePadding(this, 14, 46, 14, 12);
 
         var hostBody = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
             BackColor = UiTheme.CardBg,
             ColumnCount = 1,
-            RowCount = 5
+            RowCount = 3
         };
         hostBody.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        hostBody.RowStyles.Add(new RowStyle(SizeType.Absolute, S(58)));
-        hostBody.RowStyles.Add(new RowStyle(SizeType.Absolute, S(44)));
-        hostBody.RowStyles.Add(new RowStyle(SizeType.Absolute, S(50)));
-        hostBody.RowStyles.Add(new RowStyle(SizeType.Absolute, S(64)));
         hostBody.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        hostBody.RowStyles.Add(new RowStyle(SizeType.Absolute, S(46)));
+        hostBody.RowStyles.Add(new RowStyle(SizeType.Absolute, S(64)));
 
-        _remoteLocalChannel = new RemoteChannelBanner
+        _remoteLocalHero = new RemoteFlowHeroCard
         {
             Dock = DockStyle.Fill,
-            TagLabel = "本地物理",
-            Title = "物理键鼠 → 虚拟手柄 #1",
+            LeftIcon = RemoteNodeIcon.LocalKbm,
+            RightIcon = RemoteNodeIcon.Gamepad,
+            LeftLabel = "本地键鼠",
+            RightLabel = "手柄 #1",
             AccentColor = UiTheme.CodyBlue,
-            Margin = new Padding(0, 0, 0, S(4))
+            Margin = new Padding(0, 0, 0, S(8))
         };
-        _remoteLocalChannel.UpdateChannel("键盘/点击全拦截 · 鼠标走 Raw Input 不抢光标", "待命", false);
+        _remoteLocalHero.UpdateStatus("未开启", isEnabled: false, isLive: false);
+        _toolTip.SetToolTip(_remoteLocalHero, "接管后拦截本地物理键盘与点击映射为虚拟手柄 #1，鼠标走 Raw Input 读相对位移，不调用 SetCursorPos 拉光标");
 
         _remoteLocalPreview = new DualSlotPreviewBar
         {
             Dock = DockStyle.Fill,
             AccentColor = UiTheme.CodyBlue,
-            Margin = new Padding(0, S(2), 0, S(4))
+            Margin = new Padding(0, S(2), 0, S(6))
         };
 
-        _tglRemoteSinglePad = MakeToggle("仅启用 1 只虚拟手柄", "选角界面只显示 1 手柄 + 1 键鼠", topDivider: true);
-        _tglRemoteSinglePad.OnColor = UiTheme.SuccessGreen;
-        _toolTip.SetToolTip(_tglRemoteSinglePad, "推荐开启：进入远程同乐模式时暂断开手柄 #2，避免游戏选角画面多出一只闲置手柄；切回单人或本机双键鼠时自动恢复双柄");
-
-        _sldRemoteSens = MakeSlider("本地视角灵敏度", "房主鼠标转右摇杆速度", 20, 350, 115, v => $"{v / 100.0:F2}");
+        _sldRemoteSens = MakeSlider("视角灵敏度", "鼠标转右摇杆速度", 20, 350, 115, v => $"{v / 100.0:F2}");
         _sldRemoteSens.AccentColor = UiTheme.CodyBlue;
 
-        var lblRemoteHostFoot = new Label
-        {
-            Dock = DockStyle.Fill,
-            Text = "按 F12 随时在「手柄接管」与「自由鼠标」间切换，Esc 进菜单自动释放。",
-            Font = new Font(UiTheme.FontFamilyName, 7.8f),
-            ForeColor = UiTheme.TextMuted,
-            TextAlign = ContentAlignment.BottomLeft,
-            AutoEllipsis = true,
-            BackColor = UiTheme.CardBg,
-            Padding = new Padding(0, 0, 0, S(2))
-        };
-
-        hostBody.Controls.Add(_remoteLocalChannel, 0, 0);
+        hostBody.Controls.Add(_remoteLocalHero, 0, 0);
         hostBody.Controls.Add(_remoteLocalPreview, 0, 1);
-        hostBody.Controls.Add(_tglRemoteSinglePad, 0, 2);
-        hostBody.Controls.Add(_sldRemoteSens, 0, 3);
-        hostBody.Controls.Add(lblRemoteHostFoot, 0, 4);
+        hostBody.Controls.Add(_sldRemoteSens, 0, 2);
         hostCard.Controls.Add(hostBody);
 
-        // 右卡：远端好友（SendInput 注入 → 原生键鼠直通）
-        var guestCard = CreateSectionCard("远端好友 · 原生键鼠直通", UiTheme.SuccessGreen);
+        // 右卡：远端好友（远程串流 → 原生键鼠）
+        var guestCard = CreateSectionCard("远端好友 · 原生键鼠", UiTheme.SuccessGreen);
         guestCard.Margin = new Padding(S(7), 0, 0, 0);
-        guestCard.Padding = UiTheme.ScalePadding(this, 14, 46, 14, 10);
+        guestCard.Padding = UiTheme.ScalePadding(this, 14, 46, 14, 12);
 
         var guestBody = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
             BackColor = UiTheme.CardBg,
             ColumnCount = 1,
-            RowCount = 4
+            RowCount = 3
         };
         guestBody.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        guestBody.RowStyles.Add(new RowStyle(SizeType.Absolute, S(56)));
-        guestBody.RowStyles.Add(new RowStyle(SizeType.Percent, 33.333f));
-        guestBody.RowStyles.Add(new RowStyle(SizeType.Percent, 33.333f));
-        guestBody.RowStyles.Add(new RowStyle(SizeType.Percent, 33.334f));
+        guestBody.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        guestBody.RowStyles.Add(new RowStyle(SizeType.Absolute, S(46)));
+        guestBody.RowStyles.Add(new RowStyle(SizeType.Absolute, S(64)));
 
-        _remoteInjectedChannel = new RemoteChannelBanner
+        _remoteGuestHero = new RemoteFlowHeroCard
         {
             Dock = DockStyle.Fill,
-            TagLabel = "远端注入",
-            Title = "SendInput → 原生键鼠",
+            LeftIcon = RemoteNodeIcon.RemoteStream,
+            RightIcon = RemoteNodeIcon.NativeKbm,
+            LeftLabel = "远端串流",
+            RightLabel = "原生键鼠",
             AccentColor = UiTheme.SuccessGreen,
-            Margin = new Padding(0, 0, 0, S(6))
+            Margin = new Padding(0, 0, 0, S(8))
         };
-        _remoteInjectedChannel.UpdateChannel("自动放行带 INJECTED 标志的远端输入", "等待检测", false);
+        _remoteGuestHero.UpdateStatus("未开启", isEnabled: false, isLive: false);
+        _toolTip.SetToolTip(_remoteGuestHero, "自动放行 ToDesk / Parsec / Moonlight / RustDesk 等带 SendInput 注入标志的远端键鼠，直达游戏原生键鼠角色");
 
-        var step1 = new RemoteStepBadgeRow
+        _remoteGuestTraits = new RemoteTraitChipBar
         {
             Dock = DockStyle.Fill,
-            StepNum = "1",
-            Title = "好友连入远程串流",
-            Description = "支持 ToDesk / Parsec / Moonlight / RustDesk 等注入通道",
+            Caption = "通道特性",
             AccentColor = UiTheme.SuccessGreen,
-            Margin = new Padding(0, S(2), 0, S(3))
+            Margin = new Padding(0, S(2), 0, S(6))
         };
-        var step2 = new RemoteStepBadgeRow
-        {
-            Dock = DockStyle.Fill,
-            StepNum = "2",
-            Title = "选角分流（1 键鼠 + 1 手柄）",
-            Description = "好友直接用键盘图标选角，本地按 F12 用手柄 #1 选角",
-            AccentColor = UiTheme.CodyBlue,
-            Margin = new Padding(0, S(3), 0, S(3))
-        };
-        var step3 = new RemoteStepBadgeRow
-        {
-            Dock = DockStyle.Fill,
-            StepNum = "3",
-            Title = "免驱动双向零串扰",
-            Description = "本地不调用 SetCursorPos 拉光标，远端享受原生鼠标手感",
-            AccentColor = FollowCyan,
-            Margin = new Padding(0, S(3), 0, 0)
-        };
+        _remoteGuestTraits.UpdateState(enabled: false, sendInputLive: false);
+        _toolTip.SetToolTip(_remoteGuestTraits, "SendInput：自动直通远端注入事件\n不抢光标：本地不调用 SetCursorPos\n选键盘图标：好友用键盘选角，房主按 F12 用手柄 #1 选角");
 
-        guestBody.Controls.Add(_remoteInjectedChannel, 0, 0);
-        guestBody.Controls.Add(step1, 0, 1);
-        guestBody.Controls.Add(step2, 0, 2);
-        guestBody.Controls.Add(step3, 0, 3);
+        var singlePadHost = new Panel
+        {
+            Dock = DockStyle.Fill,
+            BackColor = UiTheme.CardBg,
+            Padding = new Padding(0, S(8), 0, S(6))
+        };
+        _tglRemoteSinglePad = MakeToggle("仅启用 1 只虚拟手柄", "隐藏手柄 #2，选角更清爽", topDivider: false);
+        _tglRemoteSinglePad.OnColor = UiTheme.SuccessGreen;
+        _toolTip.SetToolTip(_tglRemoteSinglePad, "推荐开启：开启远程串流时暂断开手柄 #2，选角只显示 1 手柄 + 1 键鼠；切回其他模式自动恢复双柄");
+        singlePadHost.Controls.Add(_tglRemoteSinglePad);
+
+        guestBody.Controls.Add(_remoteGuestHero, 0, 0);
+        guestBody.Controls.Add(_remoteGuestTraits, 0, 1);
+        guestBody.Controls.Add(singlePadHost, 0, 2);
         guestCard.Controls.Add(guestBody);
 
         cardsGrid.Controls.Add(hostCard, 0, 0);
         cardsGrid.Controls.Add(guestCard, 1, 0);
-        grid.Controls.Add(cardsGrid, 0, 0);
+        grid.Controls.Add(cardsGrid, 0, 1);
 
-        // 底部通道自检诊断栏
+        // 底部极简单行提示栏 + 键位攻略入口
         var diagCard = new RoundedCard
         {
             Dock = DockStyle.Fill,
             CornerRadius = 11f,
-            Padding = UiTheme.ScalePadding(this, 14, 6, 14, 6)
+            Padding = UiTheme.ScalePadding(this, 16, 8, 12, 8)
         };
-        var diagStack = new TableLayoutPanel
+        var diagGrid = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
             BackColor = UiTheme.CardBg,
-            ColumnCount = 1,
-            RowCount = 2
+            ColumnCount = 2,
+            RowCount = 1
         };
-        diagStack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        diagStack.RowStyles.Add(new RowStyle(SizeType.Percent, 55));
-        diagStack.RowStyles.Add(new RowStyle(SizeType.Percent, 45));
+        diagGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        diagGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(112)));
+        diagGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
         _lblRemoteDiagMain = new Label
         {
             Dock = DockStyle.Fill,
-            Text = "远程同乐就绪：免过滤驱动、无需配对，进「选择角色」后好友选键盘、本地按 F12 选手柄即可开玩。",
-            Font = new Font(UiTheme.FontFamilyName, 8.6f, FontStyle.Bold),
-            ForeColor = UiTheme.SuccessGreen,
+            Text = "打开上方开关即可启用；支持 ToDesk / Parsec / Moonlight 等串流。",
+            Font = new Font(UiTheme.FontFamilyName, 8.6f),
+            ForeColor = UiTheme.TextSecondary,
             TextAlign = ContentAlignment.MiddleLeft,
             AutoEllipsis = true,
             BackColor = UiTheme.CardBg
         };
-        _lblRemoteDiagSub = new Label
+        _toolTip.SetToolTip(_lblRemoteDiagMain, "通道自检：请好友动一下键鼠，右侧「远端好友」卡片亮起即走 SendInput；若点亮左侧「本地房主」说明串流走虚拟 HID，请改切「本机双键」配对。");
+
+        var btnRemoteGuide = new ModernButton
         {
             Dock = DockStyle.Fill,
-            Text = "通道自检：请好友动一下键鼠，右侧「远端注入」亮起即走 SendInput；若点亮左侧「本地物理」则属虚拟 HID，请切「本机双键鼠」。",
-            Font = new Font(UiTheme.FontFamilyName, 7.8f),
-            ForeColor = UiTheme.TextMuted,
-            TextAlign = ContentAlignment.MiddleLeft,
-            AutoEllipsis = true,
-            BackColor = UiTheme.CardBg
+            Text = "键位攻略 →",
+            ShowLeadingDot = false,
+            UseElevatedSurface = true,
+            AccentColor = UiTheme.SuccessGreen,
+            CornerRadius = 8f,
+            Font = new Font(UiTheme.FontFamilyName, 8.4f, FontStyle.Bold),
+            Margin = new Padding(S(6), S(2), 0, S(2))
         };
+        btnRemoteGuide.Click += (_, _) => _tabBar.SelectedIndex = 4;
 
-        diagStack.Controls.Add(_lblRemoteDiagMain, 0, 0);
-        diagStack.Controls.Add(_lblRemoteDiagSub, 0, 1);
-        diagCard.Controls.Add(diagStack);
-        grid.Controls.Add(diagCard, 0, 1);
+        diagGrid.Controls.Add(_lblRemoteDiagMain, 0, 0);
+        diagGrid.Controls.Add(btnRemoteGuide, 1, 0);
+        diagCard.Controls.Add(diagGrid);
+        grid.Controls.Add(diagCard, 0, 2);
 
-        return panel;
+        return page;
     }
 
-    private void SyncCoopSubViewVisibility()
+    private void SyncCoopToggleStates()
     {
         OperatingMode cur = _router.OperatingMode;
-        if (cur == OperatingMode.DualKbm) _coopSubView = OperatingMode.DualKbm;
-        else if (cur == OperatingMode.RemoteCoop) _coopSubView = OperatingMode.RemoteCoop;
-
-        bool showLocalDual = _coopSubView == OperatingMode.DualKbm;
-        _panelLocalDualKbm.Visible = showLocalDual;
-        _panelRemoteCoop.Visible = !showLocalDual;
-
-        _btnModeSolo.IsActive = cur == OperatingMode.SinglePlayerSwitch;
-        _btnModeDualKbm.IsActive = cur == OperatingMode.DualKbm;
-        _btnModeRemote.IsActive = cur == OperatingMode.RemoteCoop;
-
-        switch (cur)
+        bool prevLoading = _loadingSettings;
+        _loadingSettings = true;
+        try
         {
-            case OperatingMode.DualKbm:
-                _lblCoopModeTitle.Text = "当前模式：本机双键鼠（双虚拟手柄）";
-                _lblCoopModeTitle.ForeColor = FollowCyan;
-                _lblCoopModeDesc.Text = "同机两套物理键鼠各自映射手柄 #1 / #2 · 支持单独互换键盘或鼠标";
-                break;
-            case OperatingMode.RemoteCoop:
-                _lblCoopModeTitle.Text = "当前模式：远程串流同乐（本地手柄 + 远端原生键鼠）";
-                _lblCoopModeTitle.ForeColor = UiTheme.SuccessGreen;
-                _lblCoopModeDesc.Text = "免过滤驱动双向隔离 · 远端 SendInput 直通原生键鼠 · 本地零光标拉扯";
-                break;
-            default:
-                _lblCoopModeTitle.Text = "当前模式：单人双柄切控（默认）";
-                _lblCoopModeTitle.ForeColor = UiTheme.CodyBlue;
-                _lblCoopModeDesc.Text = "点击右侧「本机双键鼠」或「远程串流」即可立即开启双人同乐";
-                break;
+            _tglDualKbmMode.Checked = cur == OperatingMode.DualKbm;
+            _tglRemoteCoopMode.Checked = cur == OperatingMode.RemoteCoop;
+        }
+        finally
+        {
+            _loadingSettings = prevLoading;
+        }
+
+        if (cur != OperatingMode.DualKbm)
+        {
+            _previewP1.UpdateActivity(MoveDirections.None, GamepadButtons.None, false);
+            _previewP2.UpdateActivity(MoveDirections.None, GamepadButtons.None, false);
+            if (_latestDualBinding is not null)
+                ApplyDualBindingSnapshot(_latestDualBinding);
+        }
+
+        if (cur != OperatingMode.RemoteCoop)
+        {
+            ResetRemoteIdlePreviews();
         }
 
         UpdatePreviewFlags();
+    }
+
+    private void ResetRemoteIdlePreviews()
+    {
+        _remoteLocalPreview.UpdateActivity(MoveDirections.None, GamepadButtons.None, false);
+        _remoteLocalHero.UpdateStatus("未开启", isEnabled: false, isLive: false);
+        _remoteGuestHero.UpdateStatus("未开启", isEnabled: false, isLive: false);
+        _remoteGuestTraits.UpdateState(enabled: false, sendInputLive: false);
+        _lblRemoteDiagMain.Text = "打开上方开关即可启用；支持 ToDesk / Parsec / Moonlight 等串流。";
+        _lblRemoteDiagMain.ForeColor = UiTheme.TextSecondary;
     }
 
     private RoundedCard BuildDualPlayerCard(
@@ -1420,7 +1310,7 @@ public sealed class MainForm : Form
             HeaderTitle = title,
             HeaderAccent = accent,
             ShowHeaderDivider = true,
-            Padding = UiTheme.ScalePadding(this, 14, 44, 14, 8)
+            Padding = UiTheme.ScalePadding(this, 14, 46, 14, 10)
         };
 
         var body = new TableLayoutPanel
@@ -1431,9 +1321,9 @@ public sealed class MainForm : Form
             RowCount = 4
         };
         body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        body.RowStyles.Add(new RowStyle(SizeType.Absolute, S(50)));
-        body.RowStyles.Add(new RowStyle(SizeType.Absolute, S(50)));
-        body.RowStyles.Add(new RowStyle(SizeType.Absolute, S(38)));
+        body.RowStyles.Add(new RowStyle(SizeType.Absolute, S(54)));
+        body.RowStyles.Add(new RowStyle(SizeType.Absolute, S(54)));
+        body.RowStyles.Add(new RowStyle(SizeType.Absolute, S(42)));
         body.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
         kbdRow = new DualDeviceRow
@@ -1441,7 +1331,7 @@ public sealed class MainForm : Form
             Dock = DockStyle.Fill,
             KindLabel = "键盘",
             AccentColor = accent,
-            Margin = new Padding(0, 0, 0, S(3))
+            Margin = new Padding(0, 0, 0, S(4))
         };
         kbdRow.RebindClicked += (_, _) =>
         {
@@ -1455,7 +1345,7 @@ public sealed class MainForm : Form
             Dock = DockStyle.Fill,
             KindLabel = "鼠标",
             AccentColor = accent,
-            Margin = new Padding(0, 0, 0, S(3))
+            Margin = new Padding(0, 0, 0, S(4))
         };
         mouseRow.RebindClicked += (_, _) =>
         {
@@ -1468,7 +1358,7 @@ public sealed class MainForm : Form
         {
             Dock = DockStyle.Fill,
             AccentColor = accent,
-            Margin = new Padding(0, S(1), 0, S(1))
+            Margin = new Padding(0, S(2), 0, S(2))
         };
         _toolTip.SetToolTip(previewBar, "仅在本页前台实时显示绑定设备的映射活动状态，不保存原始键入内容");
 
@@ -1707,14 +1597,14 @@ public sealed class MainForm : Form
                 ("鼠标中键", "查找队友 R3"),
                 ("远端 SendInput", "全自动直通游戏原生键鼠"),
                 ("暂停接管时", "本地键鼠会临时合入键鼠角色"),
-                ("虚拟 HID 串流", "请改切「本机双键鼠」配对")
+                ("虚拟 HID 串流", "请改切「本机双键」配对")
             ]);
         }
         else if (mode == OperatingMode.DualKbm)
         {
             _stepGuide.Configure(
             [
-                ("1", "识别四台设备", "在「双人同乐 → 本机双键鼠」依次配对四设备", FollowCyan),
+                ("1", "识别四台设备", "在「本机双键」页依次配对四台独立设备", FollowCyan),
                 ("2", "选角按 F12 接管", "进「选择角色」后按 F12，双方用各自键鼠选角", UiTheme.CodyBlue),
                 ("3", "确认双柄图标", "确保两侧均显示手柄图标，谁控科迪/小梅由选角决定", UiTheme.MayOrange)
             ]);
@@ -1891,11 +1781,11 @@ public sealed class MainForm : Form
         _router.SetOperatingMode(mode);
         _settings.Save();
 
-        if (mode == OperatingMode.RemoteCoop)
-            _interceptor.ResetRemoteCoopTelemetry();
+        _interceptor.ClearPreviewState();
+        _interceptor.ResetRemoteCoopTelemetry();
 
         _interceptor.SyncDualBindingState();
-        SyncCoopSubViewVisibility();
+        SyncCoopToggleStates();
         ApplyGuideMode(mode);
         UpdateDriverPill(_gamepadManager.ActiveGamepadCount);
         RefreshUi();
@@ -1982,7 +1872,7 @@ public sealed class MainForm : Form
             _loadingSettings = false;
         }
 
-        SyncCoopSubViewVisibility();
+        SyncCoopToggleStates();
         ApplyGuideMode(_settings.OperatingMode);
     }
 
@@ -2058,13 +1948,17 @@ public sealed class MainForm : Form
         }
         else if (snap.AllReady)
         {
-            _lblDualStatus.Text = snap.SummaryText;
-            _lblDualStatus.ForeColor = UiTheme.SuccessGreen;
+            _lblDualStatus.Text = _router.IsDualKbmMode
+                ? snap.SummaryText
+                : "四设备已就绪（当前未开启，打开上方「双人双键鼠模式」开关即可启用）";
+            _lblDualStatus.ForeColor = _router.IsDualKbmMode ? UiTheme.SuccessGreen : UiTheme.TextSecondary;
         }
         else
         {
-            _lblDualStatus.Text = snap.SummaryText;
-            _lblDualStatus.ForeColor = UiTheme.AmberText;
+            _lblDualStatus.Text = _router.IsDualKbmMode
+                ? snap.SummaryText
+                : $"未开启双人双键鼠（{snap.SummaryText}）";
+            _lblDualStatus.ForeColor = _router.IsDualKbmMode ? UiTheme.AmberText : UiTheme.TextSecondary;
         }
     }
 
@@ -2087,7 +1981,12 @@ public sealed class MainForm : Form
             _singleActionGrid.Visible = wantSingle;
             _dualActionGrid.Visible = wantDual;
             _remoteActionGrid.Visible = wantRemote;
-            _btnMonitorJump.Text = wantSingle ? "键位攻略 →" : "双人同乐 →";
+            _btnMonitorJump.Text = opMode switch
+            {
+                OperatingMode.DualKbm => "本机双键 →",
+                OperatingMode.RemoteCoop => "远程串流 →",
+                _ => "键位攻略 →"
+            };
         }
 
         if (wantRemote)
@@ -2144,25 +2043,22 @@ public sealed class MainForm : Form
             var remoteAct = _interceptor.GetRemoteCoopActivity();
             _remoteLocalPreview.UpdateActivity(remoteAct.LocalMove, remoteAct.LocalButtons, remoteAct.LocalMouseMovedRecently);
 
-            string localBadge = snap.IsCapturing
-                ? (remoteAct.LocalActiveRecently ? "分流活跃" : "接管就绪")
-                : (remoteAct.LocalActiveRecently ? "预览活跃" : "自由鼠标");
-            string localSub = remoteAct.LocalPhysicalEvents > 0
-                ? $"已捕获本地物理事件 {remoteAct.LocalPhysicalEvents} 次 · Raw Input 不拉光标"
-                : "键盘/点击全拦截 · 鼠标走 Raw Input 不抢光标";
-            _remoteLocalChannel.UpdateChannel(localSub, localBadge, remoteAct.LocalActiveRecently || snap.IsCapturing);
+            string localStatus = snap.IsCapturing
+                ? (remoteAct.LocalActiveRecently ? $"分流中 · {remoteAct.LocalPhysicalEvents}" : "手柄接管中")
+                : (remoteAct.LocalActiveRecently ? $"已检测到 · {remoteAct.LocalPhysicalEvents}" : "自由鼠标");
+            _remoteLocalHero.UpdateStatus(localStatus, isEnabled: true, isLive: remoteAct.LocalActiveRecently || snap.IsCapturing);
 
-            string guestBadge = remoteAct.RemoteInjectedRecently
-                ? "直通活跃"
-                : (remoteAct.RemoteInjectedEvents > 0 ? "已检测到" : "等待检测");
-            string guestSub = remoteAct.RemoteInjectedEvents > 0
-                ? $"已放行远端 SendInput 注入 {remoteAct.RemoteInjectedEvents} 次 → 原生键鼠"
-                : "自动放行带 INJECTED 标志的远端输入";
-            _remoteInjectedChannel.UpdateChannel(guestSub, guestBadge, remoteAct.RemoteInjectedRecently || remoteAct.RemoteInjectedEvents > 0);
+            bool guestHasSignal = remoteAct.RemoteInjectedEvents > 0;
+            string guestStatus = remoteAct.RemoteInjectedRecently
+                ? $"直通活跃 · {remoteAct.RemoteInjectedEvents}"
+                : (guestHasSignal ? $"已直通 · {remoteAct.RemoteInjectedEvents}" : "等待好友输入");
+            _remoteGuestHero.UpdateStatus(guestStatus, isEnabled: true, isLive: remoteAct.RemoteInjectedRecently || guestHasSignal);
+            _remoteGuestTraits.UpdateState(enabled: true, sendInputLive: remoteAct.RemoteInjectedRecently || guestHasSignal);
 
-            _lblRemoteDiagMain.Text = remoteAct.RemoteInjectedEvents > 0
-                ? $"通道验证通过：已放行远端 SendInput 注入 {remoteAct.RemoteInjectedEvents} 次，本地与远端双向零串扰。"
-                : "远程同乐就绪：免过滤驱动、无需配对，进「选择角色」后好友选键盘、本地按 F12 选手柄即可开玩。";
+            _lblRemoteDiagMain.Text = guestHasSignal
+                ? $"通道已验证（直通 {remoteAct.RemoteInjectedEvents} 次）：进选角后好友选键盘，本地按 F12 选手柄 #1。"
+                : "通道自检：请好友动一下键鼠，右侧亮起即就绪；若亮左侧请改切「本机双键」。";
+            _lblRemoteDiagMain.ForeColor = guestHasSignal ? UiTheme.SuccessGreen : UiTheme.TextSecondary;
 
             _lblMonitorTip.Text = remoteAct.RemoteInjectedEvents > 0
                 ? $"远程同乐运行中 · 已放行远端 SendInput 注入 {remoteAct.RemoteInjectedEvents} 次，本地走手柄 #1 零光标拉扯。"
@@ -2176,7 +2072,7 @@ public sealed class MainForm : Form
                 _lblModeTitle.Text = "本机双键鼠 · 待配对";
                 _lblModeTitle.ForeColor = UiTheme.AmberText;
                 _lblModeSub.Text = string.IsNullOrWhiteSpace(snap.DualKbmStatusText)
-                    ? "请前往「双人同乐」页识别四台独立设备后再按 F12 开启接管"
+                    ? "请前往「本机双键」页识别四台独立设备后再按 F12 开启接管"
                     : snap.DualKbmStatusText;
 
                 _btnToggleCapture.Text = "开启接管";
@@ -2352,6 +2248,9 @@ public sealed class MainForm : Form
 
             if (_latestDualBinding is not null)
                 ApplyDualBindingSnapshot(_latestDualBinding);
+            ResetRemoteIdlePreviews();
+            _previewP1.UpdateActivity(MoveDirections.None, GamepadButtons.None, false);
+            _previewP2.UpdateActivity(MoveDirections.None, GamepadButtons.None, false);
         }
 
         if (_currentModeDotColor != nextDotColor)
