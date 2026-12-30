@@ -82,6 +82,9 @@ Play *It Takes Two* solo with one keyboard & mouse, local split-screen with two 
 ### 本机双键配对与独立互换页
 ![双人双键鼠预览](docs/images/dual-kbm.png)
 
+### 可视化自定义改键页（支持键鼠改绑 · 冲突自动互换 · 一键恢复默认）
+![自定义键位设置预览](docs/images/key-bindings.png)
+
 ### 游戏内置顶透明 HUD（鼠标穿透 · Xbox 彩色成对按键速查）
 ![透明 HUD 预览](docs/images/hud-overlay.png)
 
@@ -90,6 +93,10 @@ Play *It Takes Two* solo with one keyboard & mouse, local split-screen with two 
 ## 核心特性
 
 - **零修改游戏本体，关闭即彻底还原**：纯外置绿色工具，不改游戏文件、不写注册表、无开机自启；关闭窗口立即拔出虚拟手柄、卸载钩子，完全不影响之后按官方键鼠/手柄正常游玩。
+- **可视化自定义改键 & 一键恢复默认（三模式通用）**：
+  - 在 **`键位设置`** 标签页点击任意键帽即可直接录入新的键盘扫描码或鼠标按键（左/右/中/侧键 1/2），免疫中文输入法与 `NumLock`，全面覆盖主控 16 项、单人切控热键 6 项与副手微操 11 项；
+  - 内置系统保留热键保护（`F12`、`F10`、`Esc`、`左 Alt`、`Win` 不可误占）与重复键位**自动互换**，修改后持久化保存至 `config.json` 并实时同步到全部三模式、监控页热键徽章与顶部透明 HUD 速查条；
+  - 右上提供 **`恢复默认`** 按钮，随时一键恢复全部出厂默认键位映射并立即生效。
 - **远程串流同乐模式（可选，免驱动双向零串扰）**：
   - **SendInput 与本地物理自动分流**：原生识别 Windows `LLKHF_INJECTED` / `LLMHF_INJECTED` 注入标志，远端串流键鼠 100% 直通游戏原生键鼠角色，本地物理键鼠全拦截并映射为虚拟手柄 #1；
   - **零 `SetCursorPos` 拉光标冲突**：本地鼠标移动由 `WH_MOUSE_LL` 拦截传统光标移动，同时通过 `WM_INPUT` Raw Input（`hDevice != 0`，天然排除软件注入）读取无边界相对位移，彻底杜绝房主与远端互相抢鼠标；
@@ -111,6 +118,8 @@ Play *It Takes Two* solo with one keyboard & mouse, local split-screen with two 
 ---
 
 ## 快捷键与键位映射
+
+> 以下均为**出厂默认键位**，除系统固定安全热键（`F12`、`F10`、`Esc`、`左 Alt`、`Ctrl+Alt+F12`）外，全部主控键位、切控热键与副手微操均可在程序内 **`键位设置`** 标签页自由改键或一键 **`恢复默认`**。
 
 ### 核心热键
 
