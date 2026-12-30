@@ -34,21 +34,33 @@ public sealed class HudOverlayForm : Form
         bool DarkTextOnPad,
         bool GroupBreakBefore = false);
 
-    private static readonly KeyHintPair[] KeyHintPairs =
+    private KeyHintPair[] _keyHintPairs = BuildKeyHintPairs(KeyBindingsConfig.Default);
+    private KeyBindingsConfig _bindings = KeyBindingsConfig.Default;
+    private string _bindingsFingerprint = string.Empty;
+
+    private static KeyHintPair[] BuildKeyHintPairs(KeyBindingsConfig b) =>
     [
         // 第 1 组：Xbox 四色主功能键
-        new("A",  "空格",   XboxGreen,      IsCircle: true,  DarkTextOnPad: true),
-        new("B",  "Q/Ctrl", XboxRed,        IsCircle: true,  DarkTextOnPad: false),
-        new("X",  "Shift",  XboxBlue,       IsCircle: true,  DarkTextOnPad: true),
-        new("Y",  "E",      XboxYellow,     IsCircle: true,  DarkTextOnPad: true),
+        new("A",  b.ButtonA.ToCompactName(),       XboxGreen,      IsCircle: true,  DarkTextOnPad: true),
+        new("B",  b.FormatHudBLabel(),             XboxRed,        IsCircle: true,  DarkTextOnPad: false),
+        new("X",  b.ButtonX.ToCompactName(),       XboxBlue,       IsCircle: true,  DarkTextOnPad: true),
+        new("Y",  b.ButtonY.ToCompactName(),       XboxYellow,     IsCircle: true,  DarkTextOnPad: true),
         // 第 2 组：肩键
-        new("RB", "F",      ShoulderViolet, IsCircle: false, DarkTextOnPad: true,  GroupBreakBefore: true),
-        new("LB", "G",      ShoulderTeal,   IsCircle: false, DarkTextOnPad: true),
+        new("RB", b.RightShoulder.ToCompactName(), ShoulderViolet, IsCircle: false, DarkTextOnPad: true,  GroupBreakBefore: true),
+        new("LB", b.LeftShoulder.ToCompactName(),  ShoulderTeal,   IsCircle: false, DarkTextOnPad: true),
         // 第 3 组：扳机 & 摇杆键
-        new("RT", "左键",   TriggerOrange,  IsCircle: false, DarkTextOnPad: true,  GroupBreakBefore: true),
-        new("LT", "右键",   TriggerAmber,   IsCircle: false, DarkTextOnPad: true),
-        new("R3", "中键",   StickSilver,    IsCircle: false, DarkTextOnPad: true)
+        new("RT", b.RightTrigger.ToCompactName(),  TriggerOrange,  IsCircle: false, DarkTextOnPad: true,  GroupBreakBefore: true),
+        new("LT", b.LeftTrigger.ToCompactName(),   TriggerAmber,   IsCircle: false, DarkTextOnPad: true),
+        new("R3", b.RightThumb.ToCompactName(),    StickSilver,    IsCircle: false, DarkTextOnPad: true)
     ];
+
+    private static string ComputeBindingsFingerprint(KeyBindingsConfig b) => string.Join('|',
+        b.ButtonA.ToCompactName(), b.ButtonB.ToCompactName(), b.ButtonBAlt.ToCompactName(),
+        b.ButtonX.ToCompactName(), b.ButtonY.ToCompactName(), b.RightShoulder.ToCompactName(),
+        b.LeftShoulder.ToCompactName(), b.RightTrigger.ToCompactName(), b.LeftTrigger.ToCompactName(),
+        b.RightThumb.ToCompactName(), b.SwitchPlayer.ToCompactName(), b.LockAndSwitch.ToCompactName(),
+        b.ToggleSync.ToCompactName(), b.ClearLocks.ToCompactName(), b.ToggleFollow.ToCompactName(),
+        b.SummonTeammate.ToCompactName());
 
     private readonly record struct RichSegment(string Text, Color Color, bool Bold);
 
@@ -101,10 +113,14 @@ public sealed class HudOverlayForm : Form
         Location = new Point(x, y);
     }
 
-    public void UpdateTelemetry(RouterTelemetrySnapshot snapshot, bool showKeyHints)
+    public void UpdateTelemetry(RouterTelemetrySnapshot snapshot, bool showKeyHints, KeyBindingsConfig? bindings = null)
     {
+        var effectiveBindings = bindings ?? KeyBindingsConfig.Default;
+        string fp = ComputeBindingsFingerprint(effectiveBindings);
+
         if (_snapshot is not null
             && _showKeyHints == showKeyHints
+            && _bindingsFingerprint == fp
             && _snapshot.IsCapturing == snapshot.IsCapturing
             && _snapshot.IsGameWindowFocused == snapshot.IsGameWindowFocused
             && _snapshot.Mode == snapshot.Mode
@@ -124,6 +140,13 @@ public sealed class HudOverlayForm : Form
             && _snapshot.ActiveGamepadCount == snapshot.ActiveGamepadCount)
         {
             return;
+        }
+
+        if (_bindingsFingerprint != fp)
+        {
+            _bindings = effectiveBindings.Clone();
+            _bindingsFingerprint = fp;
+            _keyHintPairs = BuildKeyHintPairs(_bindings);
         }
 
         _snapshot = snapshot;
@@ -324,23 +347,23 @@ public sealed class HudOverlayForm : Form
                     mainText = "双人同步";
                     subSegments = summonEnabled
                         ? [
-                            new("~", UiTheme.SyncPurple, true),
+                            new(_bindings.ToggleSync.ToCompactName(), UiTheme.SyncPurple, true),
                             new(" / ", UiTheme.TextMuted, false),
-                            new("Tab", UiTheme.TextPrimary, true),
+                            new(_bindings.SwitchPlayer.ToCompactName(), UiTheme.TextPrimary, true),
                             new(" 退出同步  ·  ", UiTheme.TextSecondary, false),
-                            new("F3", UiTheme.AmberText, true),
+                            new(_bindings.SummonTeammate.ToCompactName(), UiTheme.AmberText, true),
                             new(" 拉队友  ·  ", UiTheme.TextSecondary, false),
-                            new("R", UiTheme.AmberText, true),
+                            new(_bindings.ClearLocks.ToCompactName(), UiTheme.AmberText, true),
                             new(" 清锁  ·  ", UiTheme.TextSecondary, false),
                             new("F12", UiTheme.TextPrimary, true),
                             new(" 暂停", UiTheme.TextSecondary, false)
                           ]
                         : [
-                            new("~", UiTheme.SyncPurple, true),
+                            new(_bindings.ToggleSync.ToCompactName(), UiTheme.SyncPurple, true),
                             new(" / ", UiTheme.TextMuted, false),
-                            new("Tab", UiTheme.TextPrimary, true),
+                            new(_bindings.SwitchPlayer.ToCompactName(), UiTheme.TextPrimary, true),
                             new(" 退出同步  ·  ", UiTheme.TextSecondary, false),
-                            new("R", UiTheme.AmberText, true),
+                            new(_bindings.ClearLocks.ToCompactName(), UiTheme.AmberText, true),
                             new(" 清锁  ·  ", UiTheme.TextSecondary, false),
                             new("F12", UiTheme.TextPrimary, true),
                             new(" 暂停接管", UiTheme.TextSecondary, false)
@@ -477,29 +500,29 @@ public sealed class HudOverlayForm : Form
         }
     }
 
-    private static RichSegment[] BuildActiveSubSegments(bool summonEnabled) => summonEnabled
+    private RichSegment[] BuildActiveSubSegments(bool summonEnabled) => summonEnabled
         ? [
-            new("Tab", UiTheme.CodyBlue, true),
+            new(_bindings.SwitchPlayer.ToCompactName(), UiTheme.CodyBlue, true),
             new(" 切人  ·  ", UiTheme.TextSecondary, false),
-            new("F2", FollowCyan, true),
+            new(_bindings.ToggleFollow.ToCompactName(), FollowCyan, true),
             new(" 跟随  ·  ", UiTheme.TextSecondary, false),
-            new("F3", UiTheme.AmberText, true),
+            new(_bindings.SummonTeammate.ToCompactName(), UiTheme.AmberText, true),
             new(" 拉队友  ·  ", UiTheme.TextSecondary, false),
-            new("C", UiTheme.AmberText, true),
+            new(_bindings.LockAndSwitch.ToCompactName(), UiTheme.AmberText, true),
             new(" 锁切  ·  ", UiTheme.TextSecondary, false),
-            new("~", UiTheme.SyncPurple, true),
+            new(_bindings.ToggleSync.ToCompactName(), UiTheme.SyncPurple, true),
             new(" 同步  ·  ", UiTheme.TextSecondary, false),
             new("Alt", UiTheme.TextPrimary, true),
             new(" 释放鼠标", UiTheme.TextSecondary, false)
           ]
         : [
-            new("Tab", UiTheme.CodyBlue, true),
+            new(_bindings.SwitchPlayer.ToCompactName(), UiTheme.CodyBlue, true),
             new(" 切人  ·  ", UiTheme.TextSecondary, false),
-            new("F2", FollowCyan, true),
+            new(_bindings.ToggleFollow.ToCompactName(), FollowCyan, true),
             new(" 跟随  ·  ", UiTheme.TextSecondary, false),
-            new("C", UiTheme.AmberText, true),
+            new(_bindings.LockAndSwitch.ToCompactName(), UiTheme.AmberText, true),
             new(" 锁切  ·  ", UiTheme.TextSecondary, false),
-            new("~", UiTheme.SyncPurple, true),
+            new(_bindings.ToggleSync.ToCompactName(), UiTheme.SyncPurple, true),
             new(" 同步  ·  ", UiTheme.TextSecondary, false),
             new("Alt", UiTheme.TextPrimary, true),
             new(" 释放鼠标", UiTheme.TextSecondary, false)
@@ -528,7 +551,7 @@ public sealed class HudOverlayForm : Form
         }
     }
 
-    private static void DrawKeyHintStrip(Graphics g, RectangleF area, float s)
+    private void DrawKeyHintStrip(Graphics g, RectangleF area, float s)
     {
         using var padFont = new Font(UiTheme.FontFamilyName, 7.6f, FontStyle.Bold);
         using var keyFont = new Font(UiTheme.FontFamilyName, 8.2f, FontStyle.Bold);
@@ -547,15 +570,16 @@ public sealed class HudOverlayForm : Form
         float itemGap = 7f * s;
         float groupDividerExtra = 12f * s;
 
+        var pairs = _keyHintPairs;
         // 1. 预测量每一对微胶囊的精确宽度（使用与绘制完全一致的 GenericTypographic + 充裕留白，绝不截字）
-        var chipWidths = new float[KeyHintPairs.Length];
-        var badgeWidths = new float[KeyHintPairs.Length];
-        var keyWidths = new float[KeyHintPairs.Length];
+        var chipWidths = new float[pairs.Length];
+        var badgeWidths = new float[pairs.Length];
+        var keyWidths = new float[pairs.Length];
         float totalW = 0f;
 
-        for (int i = 0; i < KeyHintPairs.Length; i++)
+        for (int i = 0; i < pairs.Length; i++)
         {
-            var pair = KeyHintPairs[i];
+            var pair = pairs[i];
             float padTextW = g.MeasureString(pair.PadLabel, padFont, 200, sfCenter).Width;
             float padW = pair.IsCircle
                 ? badgeH
@@ -572,10 +596,10 @@ public sealed class HudOverlayForm : Form
         }
 
         // 若极窄 DPI 下超出宽度，微缩间距保底
-        if (totalW > area.Width && KeyHintPairs.Length > 1)
+        if (totalW > area.Width && pairs.Length > 1)
         {
             float overflow = totalW - area.Width;
-            float shrink = overflow / (KeyHintPairs.Length - 1);
+            float shrink = overflow / (pairs.Length - 1);
             itemGap = Math.Max(3f * s, itemGap - shrink);
             totalW = Math.Min(totalW, area.Width);
         }
@@ -585,9 +609,9 @@ public sealed class HudOverlayForm : Form
 
         using var sepPen = new Pen(UiTheme.BorderSubtle, 1f);
 
-        for (int i = 0; i < KeyHintPairs.Length; i++)
+        for (int i = 0; i < pairs.Length; i++)
         {
-            var pair = KeyHintPairs[i];
+            var pair = pairs[i];
 
             if (i > 0)
             {

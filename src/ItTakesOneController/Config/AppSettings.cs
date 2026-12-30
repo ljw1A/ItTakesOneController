@@ -142,6 +142,9 @@ public sealed class AppSettings
     /// <summary>鼠标侧键 2 (XButton2) 是否作为锁键并切人键</summary>
     public bool SideButton2LocksAndSwitches { get; set; } = true;
 
+    /// <summary>自定义键位映射配置（默认与原版 100% 一致，支持一键恢复默认）</summary>
+    public KeyBindingsConfig KeyBindings { get; set; } = KeyBindingsConfig.CreateDefault();
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true
@@ -201,6 +204,8 @@ public sealed class AppSettings
         DualP1Mouse ??= new DeviceBindingRecord();
         DualP2Keyboard ??= new DeviceBindingRecord();
         DualP2Mouse ??= new DeviceBindingRecord();
+        KeyBindings ??= KeyBindingsConfig.CreateDefault();
+        KeyBindings.Normalize();
 
         DualP1MouseSensitivity = Math.Clamp(DualP1MouseSensitivity, 0.2, 3.5);
         DualP2MouseSensitivity = Math.Clamp(DualP2MouseSensitivity, 0.2, 3.5);
@@ -220,6 +225,7 @@ public sealed class AppSettings
         copy.DualP1Mouse = DualP1Mouse?.Clone() ?? new DeviceBindingRecord();
         copy.DualP2Keyboard = DualP2Keyboard?.Clone() ?? new DeviceBindingRecord();
         copy.DualP2Mouse = DualP2Mouse?.Clone() ?? new DeviceBindingRecord();
+        copy.KeyBindings = KeyBindings?.Clone() ?? KeyBindingsConfig.CreateDefault();
         return copy;
     }
 }

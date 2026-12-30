@@ -99,29 +99,38 @@ public sealed class GlobalInputInterceptor : IDisposable
     private long _dualRawKeyboardPackets;
     private long _dualRawMousePackets;
     private long _dualHookMouseBlocked;
+    private int _rebindCapturingFlag; // 0=idle, 1=capturing next key/mouse input
+    private ScanKey _swallowRebindKeyUp;
+    private int _swallowRebindMouseUpBit = -1;
 
     public string LastDiagnostic => _lastDiagnostic;
     public string CurrentForegroundProcess => _cachedFgProcessName;
     public RawInputDeviceManager RawDevices => _rawDevices;
     public DualDeviceBinder Binder => _binder;
     public bool IsRawInputRegistered => _rawDevices.IsRegistered;
+    public bool IsCapturingRebind => Volatile.Read(ref _rebindCapturingFlag) != 0;
     public long DualRawKeyboardPackets => Interlocked.Read(ref _dualRawKeyboardPackets);
     public long DualRawMousePackets => Interlocked.Read(ref _dualRawMousePackets);
     public long DualHookMouseBlocked => Interlocked.Read(ref _dualHookMouseBlocked);
 
-    /// <summary>主窗口位于「双人同乐·本机双键鼠」且前台时设为 true，仅用于界面内即时验证四设备归属预览。</summary>
+    /// <summary>主窗口位于「本机双键」且前台时设为 true，仅用于界面内即时验证四设备归属预览。</summary>
     public volatile bool IsDualPreviewEnabled;
 
-    /// <summary>主窗口位于「双人同乐·远程串流」且前台时设为 true，用于展示本地物理与远端注入通道活动预览。</summary>
+    /// <summary>主窗口位于「远程串流」且前台时设为 true，用于展示本地物理与远端注入通道活动预览。</summary>
     public volatile bool IsRemotePreviewEnabled;
 
     /// <summary>配对期间用于忽略用户点击「取消配对」按钮的那次左键。</summary>
     public Func<bool>? ShouldIgnorePairingMouseClick { get; set; }
 
+    /// <summary>自定义改键录入期间：仅当鼠标位于当前闪烁键帽上点击左键时，才把该次左键录入为「鼠标左键」。</summary>
+    public Func<bool>? ShouldAcceptRebindLeftClick { get; set; }
+
     public event Action? ToggleHudRequested;
     public event Action? EmergencyExitRequested;
     public event Action<DualBindingSnapshot>? DualBindingChanged;
     public event Action<PairingFeedback>? PairingFeedbackReceived;
+    public event Action<InputBind>? RebindInputCaptured;
+    public event Action? RebindCancelled;
 
     public GlobalInputInterceptor(DualPlayerRouter router)
     {
@@ -228,6 +237,49 @@ public sealed class GlobalInputInterceptor : IDisposable
     {
         _binder.CancelPairing();
         SyncDualBindingState();
+    }
+
+    public void StartRebindCapture()
+    {
+        _router.SetCapturing(false);
+        _hasAnchor = false;
+        _swallowRebindKeyUp = default;
+        _swallowRebindMouseUpBit = -1;
+        Volatile.Write(ref _rebindCapturingFlag, 1);
+    }
+
+    public void CancelRebindCapture()
+    {
+        Volatile.Write(ref _rebindCapturingFlag, 0);
+        _swallowRebindKeyUp = default;
+        _swallowRebindMouseUpBit = -1;
+    }
+
+    private bool TryCompleteRebindKey(ScanKey key)
+    {
+        if (Interlocked.CompareExchange(ref _rebindCapturingFlag, 0, 1) != 1)
+            return false;
+
+        _swallowRebindKeyUp = key;
+        if (key == ScanKey.Esc)
+        {
+            RebindCancelled?.Invoke();
+        }
+        else
+        {
+            RebindInputCaptured?.Invoke(InputBind.FromKey(key));
+        }
+        return true;
+    }
+
+    private bool TryCompleteRebindMouse(MouseButtonId mouseButton, int bit)
+    {
+        if (Interlocked.CompareExchange(ref _rebindCapturingFlag, 0, 1) != 1)
+            return false;
+
+        _swallowRebindMouseUpBit = bit;
+        RebindInputCaptured?.Invoke(InputBind.FromMouse(mouseButton));
+        return true;
     }
 
     public void SwapDualPlayers(AppSettings settings)
@@ -374,7 +426,7 @@ public sealed class GlobalInputInterceptor : IDisposable
         GamepadButtons btns = _previewMouseButtons[idx];
         foreach (var k in _previewKeys[idx])
         {
-            if (DualPlayerRouter.TryMapDualGameplayKey(k, out var kd, out var kb))
+            if (_router.TryMapGameplayKey(k, out var kd, out var kb))
             {
                 move |= kd;
                 btns |= kb;
@@ -404,6 +456,16 @@ public sealed class GlobalInputInterceptor : IDisposable
 
     private void OnRawKeyboardPacket(RawKeyboardPacket pkt)
     {
+        // 0. 自定义改键录入期间（自身窗口前台时 Windows 可能跳过 WH_KEYBOARD_LL，由 Raw Input 兜底精准采集扫描码）
+        if (IsCapturingRebind)
+        {
+            if (pkt.IsDown && IsOwnAppForeground())
+            {
+                TryCompleteRebindKey(pkt.Key);
+            }
+            return;
+        }
+
         // 1. 显式配对期间：仅识别设备，绝不向手柄发动作
         if (_binder.IsPairing)
         {
@@ -427,7 +489,7 @@ public sealed class GlobalInputInterceptor : IDisposable
         {
             Interlocked.Increment(ref _dualRawKeyboardPackets);
             _router.SetDualKey(slot, pkt.Key, pkt.IsDown);
-            if (pkt.IsDown && DualPlayerRouter.TryMapDualGameplayKey(pkt.Key, out _, out _))
+            if (pkt.IsDown && _router.TryMapGameplayKey(pkt.Key, out _, out _))
             {
                 _lastDiagnostic = $"[{_cachedFgProcessName}] 双人独立接管中 · {(slot == PlayerSlot.Player1 ? "P1" : "P2")} 键盘输入已路由";
             }
@@ -440,10 +502,10 @@ public sealed class GlobalInputInterceptor : IDisposable
             _router.NotifyDualKeyReleasedWhileInactive(slot, pkt.Key);
         }
 
-        // 5. 仅当本工具位于「双人键鼠」页前台时刷新槽位活动预览（只映射游戏方向/按钮，不记录文本）
+        // 5. 仅当本工具位于「本机双键」页前台时刷新槽位活动预览（只映射游戏方向/按钮，不记录文本）
         if (IsDualPreviewEnabled && IsOwnAppForeground())
         {
-            if (DualPlayerRouter.TryMapDualGameplayKey(pkt.Key, out _, out _))
+            if (_router.TryMapGameplayKey(pkt.Key, out _, out _))
             {
                 int idx = (int)slot;
                 lock (_previewLock)
@@ -548,39 +610,58 @@ public sealed class GlobalInputInterceptor : IDisposable
     {
         if (flags == 0) return;
 
-        if ((flags & NativeMethods.RI_MOUSE_LEFT_BUTTON_DOWN) != 0 && activeGameplay)
-            _router.SetDualMouseButton(slot, GamepadButtons.RightTrigger, true);
-        if ((flags & NativeMethods.RI_MOUSE_LEFT_BUTTON_UP) != 0)
-        {
-            if (activeGameplay) _router.SetDualMouseButton(slot, GamepadButtons.RightTrigger, false);
-            else _router.NotifyDualMouseButtonReleasedWhileInactive(slot, GamepadButtons.RightTrigger);
-        }
+        var bindings = _router.Settings.KeyBindings;
+        ApplyDualSingleMouseFlag(slot, flags, NativeMethods.RI_MOUSE_LEFT_BUTTON_DOWN, NativeMethods.RI_MOUSE_LEFT_BUTTON_UP, MouseButtonId.Left, bindings, activeGameplay);
+        ApplyDualSingleMouseFlag(slot, flags, NativeMethods.RI_MOUSE_RIGHT_BUTTON_DOWN, NativeMethods.RI_MOUSE_RIGHT_BUTTON_UP, MouseButtonId.Right, bindings, activeGameplay);
+        ApplyDualSingleMouseFlag(slot, flags, NativeMethods.RI_MOUSE_MIDDLE_BUTTON_DOWN, NativeMethods.RI_MOUSE_MIDDLE_BUTTON_UP, MouseButtonId.Middle, bindings, activeGameplay);
+        ApplyDualSingleMouseFlag(slot, flags, NativeMethods.RI_MOUSE_BUTTON_4_DOWN, NativeMethods.RI_MOUSE_BUTTON_4_UP, MouseButtonId.XButton1, bindings, activeGameplay);
+        ApplyDualSingleMouseFlag(slot, flags, NativeMethods.RI_MOUSE_BUTTON_5_DOWN, NativeMethods.RI_MOUSE_BUTTON_5_UP, MouseButtonId.XButton2, bindings, activeGameplay);
+    }
 
-        if ((flags & NativeMethods.RI_MOUSE_RIGHT_BUTTON_DOWN) != 0 && activeGameplay)
-            _router.SetDualMouseButton(slot, GamepadButtons.LeftTrigger, true);
-        if ((flags & NativeMethods.RI_MOUSE_RIGHT_BUTTON_UP) != 0)
-        {
-            if (activeGameplay) _router.SetDualMouseButton(slot, GamepadButtons.LeftTrigger, false);
-            else _router.NotifyDualMouseButtonReleasedWhileInactive(slot, GamepadButtons.LeftTrigger);
-        }
+    private void ApplyDualSingleMouseFlag(
+        PlayerSlot slot,
+        ushort flags,
+        ushort downFlag,
+        ushort upFlag,
+        MouseButtonId mouseBtn,
+        KeyBindingsConfig bindings,
+        bool activeGameplay)
+    {
+        if (!bindings.TryMapPrimaryMouse(mouseBtn, out var padBtn))
+            return;
 
-        if ((flags & NativeMethods.RI_MOUSE_MIDDLE_BUTTON_DOWN) != 0 && activeGameplay)
-            _router.SetDualMouseButton(slot, GamepadButtons.RightThumb, true);
-        if ((flags & NativeMethods.RI_MOUSE_MIDDLE_BUTTON_UP) != 0)
+        if ((flags & downFlag) != 0 && activeGameplay)
+            _router.SetDualMouseButton(slot, padBtn, true);
+        if ((flags & upFlag) != 0)
         {
-            if (activeGameplay) _router.SetDualMouseButton(slot, GamepadButtons.RightThumb, false);
-            else _router.NotifyDualMouseButtonReleasedWhileInactive(slot, GamepadButtons.RightThumb);
+            if (activeGameplay) _router.SetDualMouseButton(slot, padBtn, false);
+            else _router.NotifyDualMouseButtonReleasedWhileInactive(slot, padBtn);
         }
     }
 
     private void ApplyPreviewMouseButtonFlagsNoLock(int idx, ushort flags)
     {
-        if ((flags & NativeMethods.RI_MOUSE_LEFT_BUTTON_DOWN) != 0) _previewMouseButtons[idx] |= GamepadButtons.RightTrigger;
-        if ((flags & NativeMethods.RI_MOUSE_LEFT_BUTTON_UP) != 0) _previewMouseButtons[idx] &= ~GamepadButtons.RightTrigger;
-        if ((flags & NativeMethods.RI_MOUSE_RIGHT_BUTTON_DOWN) != 0) _previewMouseButtons[idx] |= GamepadButtons.LeftTrigger;
-        if ((flags & NativeMethods.RI_MOUSE_RIGHT_BUTTON_UP) != 0) _previewMouseButtons[idx] &= ~GamepadButtons.LeftTrigger;
-        if ((flags & NativeMethods.RI_MOUSE_MIDDLE_BUTTON_DOWN) != 0) _previewMouseButtons[idx] |= GamepadButtons.RightThumb;
-        if ((flags & NativeMethods.RI_MOUSE_MIDDLE_BUTTON_UP) != 0) _previewMouseButtons[idx] &= ~GamepadButtons.RightThumb;
+        var bindings = _router.Settings.KeyBindings;
+        ApplyPreviewSingleMouseFlagNoLock(idx, flags, NativeMethods.RI_MOUSE_LEFT_BUTTON_DOWN, NativeMethods.RI_MOUSE_LEFT_BUTTON_UP, MouseButtonId.Left, bindings);
+        ApplyPreviewSingleMouseFlagNoLock(idx, flags, NativeMethods.RI_MOUSE_RIGHT_BUTTON_DOWN, NativeMethods.RI_MOUSE_RIGHT_BUTTON_UP, MouseButtonId.Right, bindings);
+        ApplyPreviewSingleMouseFlagNoLock(idx, flags, NativeMethods.RI_MOUSE_MIDDLE_BUTTON_DOWN, NativeMethods.RI_MOUSE_MIDDLE_BUTTON_UP, MouseButtonId.Middle, bindings);
+        ApplyPreviewSingleMouseFlagNoLock(idx, flags, NativeMethods.RI_MOUSE_BUTTON_4_DOWN, NativeMethods.RI_MOUSE_BUTTON_4_UP, MouseButtonId.XButton1, bindings);
+        ApplyPreviewSingleMouseFlagNoLock(idx, flags, NativeMethods.RI_MOUSE_BUTTON_5_DOWN, NativeMethods.RI_MOUSE_BUTTON_5_UP, MouseButtonId.XButton2, bindings);
+    }
+
+    private void ApplyPreviewSingleMouseFlagNoLock(
+        int idx,
+        ushort flags,
+        ushort downFlag,
+        ushort upFlag,
+        MouseButtonId mouseBtn,
+        KeyBindingsConfig bindings)
+    {
+        if (!bindings.TryMapPrimaryMouse(mouseBtn, out var padBtn))
+            return;
+
+        if ((flags & downFlag) != 0) _previewMouseButtons[idx] |= padBtn;
+        if ((flags & upFlag) != 0) _previewMouseButtons[idx] &= ~padBtn;
     }
 
     private bool IsOwnAppForeground()
@@ -767,6 +848,21 @@ public sealed class GlobalInputInterceptor : IDisposable
         uint vk = info.vkCode;
         var key = new ScanKey(sc, isExtended);
 
+        // 自定义改键录入期间：吞掉录入键（含紧随其后的抬起），避免触发界面控件误操作
+        if (IsCapturingRebind)
+        {
+            if (isDown)
+            {
+                TryCompleteRebindKey(key);
+            }
+            return (IntPtr)1;
+        }
+        if (!isDown && _swallowRebindKeyUp.ScanCode != 0 && key == _swallowRebindKeyUp)
+        {
+            _swallowRebindKeyUp = default;
+            return (IntPtr)1;
+        }
+
         // 左 Alt：按住临时释放自由鼠标，松开自动恢复
         if (key == ScanKey.LeftAlt || vk == 0xA4)
         {
@@ -841,101 +937,79 @@ public sealed class GlobalInputInterceptor : IDisposable
             return NativeMethods.CallNextHookEx(_keyboardHook, nCode, wParam, lParam);
         }
 
-        // ==================== 以下为原有单人切控模式逻辑（保持行为不变） ====================
+        // ==================== 以下为原有单人切控模式逻辑（支持自定义键位映射） ====================
 
-        if (key == ScanKey.Tab || vk == 0x09)
+        var bindings = _router.Settings.KeyBindings;
+
+        if (bindings.TryMapHotkey(key, out var hotkeyAction))
         {
-            if (HandleOneShotHotkey(0x09, isDown))
+            uint hotkeyId = (uint)hotkeyAction + 0x1000u;
+            if (HandleOneShotHotkey(hotkeyId, isDown))
             {
-                _router.SwitchPlayer();
-                _lastDiagnostic = $"[{_cachedFgProcessName}] Tab 已拦截 → 当前 {_router.Mode}";
+                switch (hotkeyAction)
+                {
+                    case BindableAction.SwitchPlayer:
+                        _router.SwitchPlayer();
+                        _lastDiagnostic = $"[{_cachedFgProcessName}] {KeyBindingNames.FormatScanKey(key, false)} 已拦截 → 当前 {_router.Mode}";
+                        break;
+                    case BindableAction.LockAndSwitch:
+                        _router.LockCurrentAndSwitch();
+                        _lastDiagnostic = $"[{_cachedFgProcessName}] {KeyBindingNames.FormatScanKey(key, false)} 锁键切人 → 当前 {_router.Mode}";
+                        break;
+                    case BindableAction.ToggleSync:
+                        _router.ToggleSyncMode();
+                        _lastDiagnostic = $"[{_cachedFgProcessName}] {KeyBindingNames.FormatScanKey(key, false)} 切换同步 → 当前 {_router.Mode}";
+                        break;
+                    case BindableAction.ClearLocks:
+                        _router.ClearAllLocks();
+                        _lastDiagnostic = $"[{_cachedFgProcessName}] {KeyBindingNames.FormatScanKey(key, false)} 已清空全部锁定";
+                        break;
+                    case BindableAction.ToggleFollow:
+                        bool on = _router.ToggleFollowMode();
+                        _lastDiagnostic = $"[{_cachedFgProcessName}] {KeyBindingNames.FormatScanKey(key, false)} 角色跟随：{(on ? "已开启" : "已关闭")}";
+                        break;
+                    case BindableAction.SummonTeammate:
+                        var ok = _router.SummonFollowerToLeader(out var summonMsg);
+                        _lastDiagnostic = $"[{_cachedFgProcessName}] {KeyBindingNames.FormatScanKey(key, false)} {(ok ? "拉队友成功" : "提示")}：{summonMsg}";
+                        break;
+                }
             }
             return (IntPtr)1;
         }
 
-        if (key == ScanKey.C || vk == 0x43)
+        if (bindings.TryMapPrimaryKey(key, out var primaryDir, out var primaryBtn, out var keyLabel))
         {
-            if (HandleOneShotHotkey(0x43, isDown))
+            if (primaryDir != MoveDirections.None)
             {
-                _router.LockCurrentAndSwitch();
-                _lastDiagnostic = $"[{_cachedFgProcessName}] C 锁键切人 → 当前 {_router.Mode}";
+                _router.SetPrimaryMove(primaryDir, isDown);
+                if (isDown)
+                    _lastDiagnostic = $"[{_cachedFgProcessName}] 已吞键 {keyLabel} (sc=0x{sc:X2}) → {_router.Mode} 左摇杆";
+            }
+            else if (primaryBtn != GamepadButtons.None)
+            {
+                _router.SetPrimaryButton(primaryBtn, isDown);
+                if (isDown)
+                    _lastDiagnostic = $"[{_cachedFgProcessName}] 已吞键 {keyLabel} → {_router.Mode} ({primaryBtn})";
             }
             return (IntPtr)1;
         }
 
-        if (key == ScanKey.Grave || vk == 0xC0)
+        if (_router.Settings.EnableSecondaryMicroControl
+            && bindings.TryMapSecondaryKey(key, out var secDir, out var secBtn))
         {
-            if (HandleOneShotHotkey(0xC0, isDown))
-            {
-                _router.ToggleSyncMode();
-                _lastDiagnostic = $"[{_cachedFgProcessName}] ~ 切换同步 → 当前 {_router.Mode}";
-            }
-            return (IntPtr)1;
-        }
-
-        if (key == ScanKey.R || vk == 0x52)
-        {
-            if (HandleOneShotHotkey(0x52, isDown))
-            {
-                _router.ClearAllLocks();
-                _lastDiagnostic = $"[{_cachedFgProcessName}] R 已清空全部锁定";
-            }
-            return (IntPtr)1;
-        }
-
-        if (key == ScanKey.F2 || vk == 0x71)
-        {
-            if (HandleOneShotHotkey(0x71, isDown))
-            {
-                bool on = _router.ToggleFollowMode();
-                _lastDiagnostic = $"[{_cachedFgProcessName}] F2 角色跟随：{(on ? "已开启" : "已关闭")}";
-            }
-            return (IntPtr)1;
-        }
-
-        if (key == ScanKey.F3 || vk == 0x72)
-        {
-            if (HandleOneShotHotkey(0x72, isDown))
-            {
-                var ok = _router.SummonFollowerToLeader(out var summonMsg);
-                _lastDiagnostic = $"[{_cachedFgProcessName}] F3 {(ok ? "拉队友成功" : "提示")}：{summonMsg}";
-            }
-            return (IntPtr)1;
-        }
-
-        if (TryMapPrimaryMove(key, vk, out var primaryDir, out var moveName))
-        {
-            _router.SetPrimaryMove(primaryDir, isDown);
-            if (isDown)
-                _lastDiagnostic = $"[{_cachedFgProcessName}] 已吞键 {moveName} (sc=0x{sc:X2},vk=0x{vk:X2}) → {_router.Mode} 左摇杆";
-            return (IntPtr)1;
-        }
-
-        if (TryMapPrimaryButton(key, vk, out var primaryBtn, out var btnName))
-        {
-            _router.SetPrimaryButton(primaryBtn, isDown);
-            if (isDown)
-                _lastDiagnostic = $"[{_cachedFgProcessName}] 已吞键 {btnName} → {_router.Mode} ({primaryBtn})";
-            return (IntPtr)1;
-        }
-
-        if (_router.Settings.EnableSecondaryMicroControl)
-        {
-            if (TryMapSecondaryMove(key, out var secDir))
+            if (secDir != MoveDirections.None)
             {
                 _router.SetSecondaryMove(secDir, isDown);
                 if (isDown)
                     _lastDiagnostic = $"[{_cachedFgProcessName}] 副手移动 {secDir} → 非激活角色左摇杆";
-                return (IntPtr)1;
             }
-
-            if (TryMapSecondaryButton(key, out var secBtn))
+            else if (secBtn != GamepadButtons.None)
             {
                 _router.SetSecondaryButton(secBtn, isDown);
                 if (isDown)
                     _lastDiagnostic = $"[{_cachedFgProcessName}] 副手按键 {secBtn} → 非激活角色";
-                return (IntPtr)1;
             }
+            return (IntPtr)1;
         }
 
         return NativeMethods.CallNextHookEx(_keyboardHook, nCode, wParam, lParam);
@@ -961,8 +1035,32 @@ public sealed class GlobalInputInterceptor : IDisposable
 
         int msg = wParam.ToInt32();
 
-        // 配对期间完全放行鼠标给桌面与本界面
-        if (_binder.IsPairing)
+        // 自定义改键录入期间：支持录入右键/中键/侧键，或点当前闪烁键帽录入鼠标左键
+        if (TryDecodeMouseHookButton(msg, info.mouseData, out int rebindBit, out bool rebindDown))
+        {
+            if (IsCapturingRebind && rebindDown)
+            {
+                MouseButtonId btnId = BitToMouseButtonId(rebindBit);
+                if (btnId == MouseButtonId.Left)
+                {
+                    if (ShouldAcceptRebindLeftClick?.Invoke() == true && TryCompleteRebindMouse(btnId, rebindBit))
+                        return (IntPtr)1;
+                }
+                else if (btnId != MouseButtonId.None && IsOwnAppForeground())
+                {
+                    if (TryCompleteRebindMouse(btnId, rebindBit))
+                        return (IntPtr)1;
+                }
+            }
+            else if (!rebindDown && _swallowRebindMouseUpBit == rebindBit)
+            {
+                _swallowRebindMouseUpBit = -1;
+                return (IntPtr)1;
+            }
+        }
+
+        // 配对或改键录入期间完全放行其余鼠标事件给桌面与本界面
+        if (_binder.IsPairing || IsCapturingRebind)
         {
             _hasAnchor = false;
             return NativeMethods.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
@@ -1029,51 +1127,37 @@ public sealed class GlobalInputInterceptor : IDisposable
                 return NativeMethods.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
 
             case NativeMethods.WM_LBUTTONDOWN:
-                _router.SetPrimaryButton(GamepadButtons.RightTrigger, true);
-                return (IntPtr)1;
-
             case NativeMethods.WM_LBUTTONUP:
-                _router.SetPrimaryButton(GamepadButtons.RightTrigger, false);
-                return (IntPtr)1;
-
             case NativeMethods.WM_RBUTTONDOWN:
-                _router.SetPrimaryButton(GamepadButtons.LeftTrigger, true);
-                return (IntPtr)1;
-
             case NativeMethods.WM_RBUTTONUP:
-                _router.SetPrimaryButton(GamepadButtons.LeftTrigger, false);
-                return (IntPtr)1;
-
             case NativeMethods.WM_MBUTTONDOWN:
-                _router.SetPrimaryButton(GamepadButtons.RightThumb, true);
-                return (IntPtr)1;
-
             case NativeMethods.WM_MBUTTONUP:
-                _router.SetPrimaryButton(GamepadButtons.RightThumb, false);
-                return (IntPtr)1;
-
             case NativeMethods.WM_XBUTTONDOWN:
-                int xBtnDown = (int)((info.mouseData >> 16) & 0xFFFF);
-                if (xBtnDown == NativeMethods.XBUTTON1 && settings.SideButton1SwitchesPlayer)
-                {
-                    _router.SwitchPlayer();
-                    return (IntPtr)1;
-                }
-                if (xBtnDown == NativeMethods.XBUTTON2 && settings.SideButton2LocksAndSwitches)
-                {
-                    _router.LockCurrentAndSwitch();
-                    return (IntPtr)1;
-                }
-                break;
-
             case NativeMethods.WM_XBUTTONUP:
-                int xBtnUp = (int)((info.mouseData >> 16) & 0xFFFF);
-                if ((xBtnUp == NativeMethods.XBUTTON1 && settings.SideButton1SwitchesPlayer)
-                    || (xBtnUp == NativeMethods.XBUTTON2 && settings.SideButton2LocksAndSwitches))
+            {
+                if (TryDecodeMouseHookButton(msg, info.mouseData, out int bit, out bool btnDown))
                 {
-                    return (IntPtr)1;
+                    MouseButtonId mouseId = BitToMouseButtonId(bit);
+                    if (settings.KeyBindings.TryMapPrimaryMouse(mouseId, out var mappedPadBtn))
+                    {
+                        _router.SetPrimaryButton(mappedPadBtn, btnDown);
+                        return (IntPtr)1;
+                    }
+
+                    if (mouseId == MouseButtonId.XButton1 && settings.SideButton1SwitchesPlayer)
+                    {
+                        if (btnDown) _router.SwitchPlayer();
+                        return (IntPtr)1;
+                    }
+
+                    if (mouseId == MouseButtonId.XButton2 && settings.SideButton2LocksAndSwitches)
+                    {
+                        if (btnDown) _router.LockCurrentAndSwitch();
+                        return (IntPtr)1;
+                    }
                 }
                 break;
+            }
         }
 
         return NativeMethods.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
@@ -1082,11 +1166,9 @@ public sealed class GlobalInputInterceptor : IDisposable
     private IntPtr HandleRemoteCoopKeyboardHook(int nCode, IntPtr wParam, IntPtr lParam, ScanKey key, uint vk, bool isDown)
     {
         bool activeIntercept = !_leftAltTempFreeMouse && ShouldInterceptGameplayInputs();
-        bool isMapped = TryMapRemoteLocalScanKey(key, vk, out var mappedKey);
-        bool isBlockedSoloKey = key == ScanKey.Tab || vk == 0x09
-                             || key == ScanKey.C || vk == 0x43
-                             || key == ScanKey.R || vk == 0x52
-                             || key == ScanKey.Grave || vk == 0xC0;
+        var bindings = _router.Settings.KeyBindings;
+        bool isMapped = bindings.TryMapPrimaryKey(key, out _, out _, out _);
+        bool isBlockedSoloKey = bindings.TryMapHotkey(key, out _);
 
         if (!isMapped && !isBlockedSoloKey)
         {
@@ -1098,7 +1180,7 @@ public sealed class GlobalInputInterceptor : IDisposable
             return NativeMethods.CallNextHookEx(_keyboardHook, nCode, wParam, lParam);
         }
 
-        ScanKey trackKey = isMapped ? mappedKey : key;
+        ScanKey trackKey = key;
 
         if (!activeIntercept)
         {
@@ -1106,7 +1188,7 @@ public sealed class GlobalInputInterceptor : IDisposable
             else
             {
                 _passedRemoteKeys.Remove(trackKey);
-                if (isMapped) _router.NotifyRemoteLocalKeyReleasedWhileInactive(mappedKey);
+                if (isMapped) _router.NotifyRemoteLocalKeyReleasedWhileInactive(key);
             }
 
             if (IsRemotePreviewEnabled && IsOwnAppForeground())
@@ -1115,8 +1197,8 @@ public sealed class GlobalInputInterceptor : IDisposable
                 {
                     lock (_previewLock)
                     {
-                        if (isDown) _previewKeys[0].Add(mappedKey);
-                        else _previewKeys[0].Remove(mappedKey);
+                        if (isDown) _previewKeys[0].Add(key);
+                        else _previewKeys[0].Remove(key);
                     }
                 }
                 if (isDown)
@@ -1137,7 +1219,7 @@ public sealed class GlobalInputInterceptor : IDisposable
             Volatile.Write(ref _lastRemoteLocalTick, Environment.TickCount64);
             if (isMapped)
             {
-                _router.SetRemoteLocalKey(mappedKey, true);
+                _router.SetRemoteLocalKey(key, true);
                 _lastDiagnostic = $"[{_cachedFgProcessName}] 远程同乐分流中 · 本地物理键鼠 → 手柄 #1";
             }
             return (IntPtr)1;
@@ -1146,12 +1228,12 @@ public sealed class GlobalInputInterceptor : IDisposable
         {
             if (_passedRemoteKeys.Remove(trackKey))
             {
-                if (isMapped) _router.NotifyRemoteLocalKeyReleasedWhileInactive(mappedKey);
+                if (isMapped) _router.NotifyRemoteLocalKeyReleasedWhileInactive(key);
                 return NativeMethods.CallNextHookEx(_keyboardHook, nCode, wParam, lParam);
             }
 
             if (isMapped)
-                _router.SetRemoteLocalKey(mappedKey, false);
+                _router.SetRemoteLocalKey(key, false);
             return (IntPtr)1;
         }
     }
@@ -1173,13 +1255,8 @@ public sealed class GlobalInputInterceptor : IDisposable
         if (TryDecodeMouseHookButton(msg, info.mouseData, out int bit, out bool isDown))
         {
             int mask = 1 << bit;
-            GamepadButtons mappedBtn = bit switch
-            {
-                0 => GamepadButtons.RightTrigger,
-                1 => GamepadButtons.LeftTrigger,
-                2 => GamepadButtons.RightThumb,
-                _ => GamepadButtons.None
-            };
+            MouseButtonId mouseId = BitToMouseButtonId(bit);
+            _router.Settings.KeyBindings.TryMapPrimaryMouse(mouseId, out var mappedBtn);
 
             if (isDown)
             {
@@ -1235,26 +1312,15 @@ public sealed class GlobalInputInterceptor : IDisposable
         return NativeMethods.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
     }
 
-    private static bool TryMapRemoteLocalScanKey(ScanKey key, uint vk, out ScanKey canonicalKey)
+    private static MouseButtonId BitToMouseButtonId(int bit) => bit switch
     {
-        if (key == ScanKey.W || vk == 0x57) { canonicalKey = ScanKey.W; return true; }
-        if (key == ScanKey.S || vk == 0x53) { canonicalKey = ScanKey.S; return true; }
-        if (key == ScanKey.A || vk == 0x41) { canonicalKey = ScanKey.A; return true; }
-        if (key == ScanKey.D || vk == 0x44) { canonicalKey = ScanKey.D; return true; }
-        if (key == ScanKey.Space || vk == 0x20) { canonicalKey = ScanKey.Space; return true; }
-        if (key == ScanKey.Enter || (vk == 0x0D && !key.IsExtended)) { canonicalKey = ScanKey.Enter; return true; }
-        if (key == ScanKey.Backspace || vk == 0x08) { canonicalKey = ScanKey.Backspace; return true; }
-        if (key == ScanKey.LeftShift || vk == 0xA0) { canonicalKey = ScanKey.LeftShift; return true; }
-        if (key == ScanKey.LeftCtrl || vk == 0xA2) { canonicalKey = ScanKey.LeftCtrl; return true; }
-        if (key == ScanKey.Q || vk == 0x51) { canonicalKey = ScanKey.Q; return true; }
-        if (key == ScanKey.E || vk == 0x45) { canonicalKey = ScanKey.E; return true; }
-        if (key == ScanKey.F || vk == 0x46) { canonicalKey = ScanKey.F; return true; }
-        if (key == ScanKey.G || vk == 0x47) { canonicalKey = ScanKey.G; return true; }
-        if (key == ScanKey.CapsLock || vk == 0x14) { canonicalKey = ScanKey.CapsLock; return true; }
-        if (key == ScanKey.P || vk == 0x50) { canonicalKey = ScanKey.P; return true; }
-        canonicalKey = default;
-        return false;
-    }
+        0 => MouseButtonId.Left,
+        1 => MouseButtonId.Right,
+        2 => MouseButtonId.Middle,
+        3 => MouseButtonId.XButton1,
+        4 => MouseButtonId.XButton2,
+        _ => MouseButtonId.None
+    };
 
     private IntPtr HandleDualMouseHook(int nCode, IntPtr wParam, IntPtr lParam, int msg, NativeMethods.MSLLHOOKSTRUCT info)
     {
@@ -1359,58 +1425,6 @@ public sealed class GlobalInputInterceptor : IDisposable
             return _downHotkeyIds.Add(id);
 
         _downHotkeyIds.Remove(id);
-        return false;
-    }
-
-    private static bool TryMapPrimaryMove(ScanKey key, uint vk, out MoveDirections dir, out string name)
-    {
-        if (key == ScanKey.W || vk == 0x57) { dir = MoveDirections.Up; name = "W"; return true; }
-        if (key == ScanKey.S || vk == 0x53) { dir = MoveDirections.Down; name = "S"; return true; }
-        if (key == ScanKey.A || vk == 0x41) { dir = MoveDirections.Left; name = "A"; return true; }
-        if (key == ScanKey.D || vk == 0x44) { dir = MoveDirections.Right; name = "D"; return true; }
-        dir = MoveDirections.None;
-        name = string.Empty;
-        return false;
-    }
-
-    private static bool TryMapPrimaryButton(ScanKey key, uint vk, out GamepadButtons btn, out string name)
-    {
-        if (key == ScanKey.Space || vk == 0x20) { btn = GamepadButtons.A; name = "Space"; return true; }
-        if (key == ScanKey.Enter || (vk == 0x0D && !key.IsExtended)) { btn = GamepadButtons.A; name = "Enter"; return true; }
-        if (key == ScanKey.Backspace || vk == 0x08) { btn = GamepadButtons.B; name = "Backspace"; return true; }
-        if (key == ScanKey.LeftShift || vk == 0xA0) { btn = GamepadButtons.X; name = "LShift"; return true; }
-        if (key == ScanKey.LeftCtrl || vk == 0xA2) { btn = GamepadButtons.B; name = "LCtrl"; return true; }
-        if (key == ScanKey.Q || vk == 0x51) { btn = GamepadButtons.B; name = "Q"; return true; }
-        if (key == ScanKey.E || vk == 0x45) { btn = GamepadButtons.Y; name = "E"; return true; }
-        if (key == ScanKey.F || vk == 0x46) { btn = GamepadButtons.RightShoulder; name = "F"; return true; }
-        if (key == ScanKey.G || vk == 0x47) { btn = GamepadButtons.LeftShoulder; name = "G"; return true; }
-        if (key == ScanKey.CapsLock || vk == 0x14) { btn = GamepadButtons.LeftThumb; name = "Caps"; return true; }
-        if (key == ScanKey.P || vk == 0x50) { btn = GamepadButtons.Start; name = "P"; return true; }
-        btn = GamepadButtons.None;
-        name = string.Empty;
-        return false;
-    }
-
-    private static bool TryMapSecondaryMove(ScanKey key, out MoveDirections dir)
-    {
-        if (key == ScanKey.ArrowUp) { dir = MoveDirections.Up; return true; }
-        if (key == ScanKey.ArrowDown) { dir = MoveDirections.Down; return true; }
-        if (key == ScanKey.ArrowLeft) { dir = MoveDirections.Left; return true; }
-        if (key == ScanKey.ArrowRight) { dir = MoveDirections.Right; return true; }
-        dir = MoveDirections.None;
-        return false;
-    }
-
-    private static bool TryMapSecondaryButton(ScanKey key, out GamepadButtons btn)
-    {
-        if (key == ScanKey.Num0) { btn = GamepadButtons.A; return true; }
-        if (key == ScanKey.RightShift) { btn = GamepadButtons.X; return true; }
-        if (key == ScanKey.RightCtrl) { btn = GamepadButtons.B; return true; }
-        if (key == ScanKey.Delete) { btn = GamepadButtons.Y; return true; }
-        if (key == ScanKey.End) { btn = GamepadButtons.RightShoulder; return true; }
-        if (key == ScanKey.NumPlus) { btn = GamepadButtons.RightTrigger; return true; }
-        if (key == ScanKey.NumEnter) { btn = GamepadButtons.LeftTrigger; return true; }
-        btn = GamepadButtons.None;
         return false;
     }
 

@@ -1341,6 +1341,117 @@ public sealed class CoreEngineTests
     }
 
     [Fact]
+    public void KeyBindings_CustomRebind_AutoSwap_ReservedKeyRejection_AndResetToDefaults()
+    {
+        var kb = KeyBindingsConfig.CreateDefault();
+        Assert.Equal(0, kb.CountCustomized());
+
+        // 1. 拒绝系统保留热键（F12 / F10 / Esc / 左 Alt）
+        Assert.False(kb.TryApplyBinding(BindableAction.ButtonY, InputBind.FromKey(ScanKey.F12), out _, out _));
+        Assert.False(kb.TryApplyBinding(BindableAction.ButtonY, InputBind.FromKey(ScanKey.F10), out _, out _));
+        Assert.False(kb.TryApplyBinding(BindableAction.ButtonY, InputBind.FromKey(ScanKey.Esc), out _, out _));
+        Assert.False(kb.TryApplyBinding(BindableAction.ButtonY, InputBind.FromKey(ScanKey.LeftAlt), out _, out _));
+
+        // 2. 拒绝把鼠标按键绑定到仅支持键盘的移动/热键动作
+        Assert.False(kb.TryApplyBinding(BindableAction.MoveUp, InputBind.FromMouse(MouseButtonId.Right), out _, out _));
+        Assert.False(kb.TryApplyBinding(BindableAction.SwitchPlayer, InputBind.FromMouse(MouseButtonId.XButton1), out _, out _));
+
+        // 3. 冲突自动互换：把 互动 Y (E) 改为 F，自动与 抓钩 RB (F) 互换
+        Assert.True(kb.TryApplyBinding(BindableAction.ButtonY, InputBind.FromKey(ScanKey.F), out _, out var swapped));
+        Assert.Equal(BindableAction.RightShoulder, swapped);
+        Assert.True(kb.ButtonY.MatchesKey(ScanKey.F));
+        Assert.True(kb.RightShoulder.MatchesKey(ScanKey.E));
+        Assert.Equal(2, kb.CountCustomized());
+
+        // 4. 拒绝无法互换的跨类型冲突（RT 原为鼠标左键，试图抢占仅支持键盘的 W 向上移动）
+        Assert.False(kb.TryApplyBinding(BindableAction.RightTrigger, InputBind.FromKey(ScanKey.W), out _, out _));
+        Assert.True(kb.RightTrigger.MatchesMouse(MouseButtonId.Left));
+        Assert.True(kb.MoveUp.MatchesKey(ScanKey.W));
+
+        // 5. 允许将动作改绑为鼠标侧键
+        Assert.True(kb.TryApplyBinding(BindableAction.LeftShoulder, InputBind.FromMouse(MouseButtonId.XButton1), out _, out _));
+        Assert.True(kb.TryMapPrimaryMouse(MouseButtonId.XButton1, out var mappedMouseBtn));
+        Assert.Equal(GamepadButtons.LeftShoulder, mappedMouseBtn);
+
+        // 6. 一键恢复默认键位映射
+        kb.ResetToDefaults();
+        Assert.Equal(0, kb.CountCustomized());
+        Assert.True(kb.ButtonY.MatchesKey(ScanKey.E));
+        Assert.True(kb.RightShoulder.MatchesKey(ScanKey.F));
+        Assert.True(kb.LeftShoulder.MatchesKey(ScanKey.G));
+        Assert.True(kb.RightTrigger.MatchesMouse(MouseButtonId.Left));
+    }
+
+    [Fact]
+    public void KeyBindings_Persistence_SaveLoad_AndLegacyFallback()
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), $"ito-keybind-{Guid.NewGuid():N}.json");
+        try
+        {
+            var saved = new AppSettings();
+            var hKey = new ScanKey(0x23, false); // H
+            Assert.True(saved.KeyBindings.TryApplyBinding(BindableAction.ButtonY, InputBind.FromKey(hKey), out _, out _));
+            Assert.True(saved.KeyBindings.TryApplyBinding(BindableAction.RightTrigger, InputBind.FromMouse(MouseButtonId.Right), out _, out _));
+            saved.Save(tmp);
+
+            var loaded = AppSettings.Load(tmp);
+            Assert.True(loaded.KeyBindings.ButtonY.MatchesKey(hKey));
+            Assert.True(loaded.KeyBindings.RightTrigger.MatchesMouse(MouseButtonId.Right));
+            Assert.True(loaded.KeyBindings.LeftTrigger.MatchesMouse(MouseButtonId.Left));
+            Assert.Equal(3, loaded.KeyBindings.CountCustomized());
+
+            // 旧版配置不含 KeyBindings 字段时自动补全默认键位
+            File.WriteAllText(tmp, "{\"MouseSensitivity\":1.25}");
+            var legacy = AppSettings.Load(tmp);
+            Assert.Equal(0, legacy.KeyBindings.CountCustomized());
+            Assert.True(legacy.KeyBindings.MoveUp.MatchesKey(ScanKey.W));
+        }
+        finally
+        {
+            if (File.Exists(tmp)) File.Delete(tmp);
+        }
+    }
+
+    [Fact]
+    public void KeyBindings_CustomBindingsApplyToDualKbmAndRemoteCoopRouting()
+    {
+        var sink = new FakeGamepadSink();
+        var settings = new AppSettings
+        {
+            OperatingMode = OperatingMode.RemoteCoop,
+            EnableSoundFeedback = false
+        };
+        var hKey = new ScanKey(0x23, false); // H
+        Assert.True(settings.KeyBindings.TryApplyBinding(BindableAction.ButtonY, InputBind.FromKey(hKey), out _, out _));
+
+        using var router = new DualPlayerRouter(sink, settings);
+        router.SetCapturing(true);
+        router.SetGameWindowFocused(true);
+
+        // 自定义的 H 触发 Y，原 E 不再触发
+        router.SetRemoteLocalKey(ScanKey.E, true);
+        router.Step(0.005);
+        Assert.False(sink.P1.Buttons.HasFlag(GamepadButtons.Y));
+
+        router.SetRemoteLocalKey(hKey, true);
+        router.Step(0.005);
+        Assert.True(sink.P1.Buttons.HasFlag(GamepadButtons.Y));
+
+        // 恢复默认并刷新 Settings 后，E 恢复生效、H 失效
+        settings.KeyBindings.ResetToDefaults();
+        router.Settings = settings;
+        router.ForceResetAll("恢复默认");
+
+        router.SetRemoteLocalKey(hKey, true);
+        router.Step(0.005);
+        Assert.False(sink.P1.Buttons.HasFlag(GamepadButtons.Y));
+
+        router.SetRemoteLocalKey(ScanKey.E, true);
+        router.Step(0.005);
+        Assert.True(sink.P1.Buttons.HasFlag(GamepadButtons.Y));
+    }
+
+    [Fact]
     [Trait("Category", "Hardware")]
     public void LiveViGEmBus_SmokeTest_ConnectsTwoVirtualXbox360Pads()
     {

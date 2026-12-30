@@ -92,12 +92,16 @@ public sealed class MainForm : Form
     private ModernToggleRow _tglFollowCamera = null!;
     private ModernToggleRow _tglSummonTeammate = null!;
 
-    // 页 4：键位攻略
-    private StepGuideCard _stepGuide = null!;
-    private KeyMapCard _cardControl = null!;
-    private KeyMapCard _cardMain = null!;
-    private KeyMapCard _cardSecondary = null!;
-    private OperatingMode _guideRenderedMode = (OperatingMode)(-1);
+    // 页 5：键位设置（可视化自定义改键 + 一键恢复默认）
+    private Label _lblKeyBindHint = null!;
+    private ModernButton _btnResetKeyBindings = null!;
+    private InteractiveKeyMapCard _cardKeyMoveMouse = null!;
+    private InteractiveKeyMapCard _cardKeyActions = null!;
+    private InteractiveKeyMapCard _cardKeyExtra = null!;
+    private BindableAction? _recordingKeyAction;
+    private int _keyExtraTabIndex; // 0=热键, 1=副手
+    private string? _keyBindFeedbackText;
+    private Color _keyBindFeedbackColor = UiTheme.TextSecondary;
 
     // 底部状态栏
     private Label _lblLastNotice = null!;
@@ -142,10 +146,20 @@ public sealed class MainForm : Form
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
+        if (_interceptor.IsCapturingRebind)
+            return true;
+
         if (_interceptor.HandleOwnWindowHotkeyFallback(keyData))
             return true;
 
         return base.ProcessCmdKey(ref msg, keyData);
+    }
+
+    protected override void OnDeactivate(EventArgs e)
+    {
+        base.OnDeactivate(e);
+        if (_recordingKeyAction.HasValue)
+            CancelKeyRebind(silent: true);
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)
@@ -235,6 +249,27 @@ public sealed class MainForm : Form
             return screenRect.Contains(Cursor.Position);
         };
 
+        _interceptor.ShouldAcceptRebindLeftClick = () =>
+        {
+            if (!_recordingKeyAction.HasValue || IsDisposed) return false;
+            var pos = Cursor.Position;
+            return _cardKeyMoveMouse.IsScreenPointOverRecordingKeycap(pos)
+                || _cardKeyActions.IsScreenPointOverRecordingKeycap(pos)
+                || _cardKeyExtra.IsScreenPointOverRecordingKeycap(pos);
+        };
+
+        _interceptor.RebindInputCaptured += bind =>
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            BeginInvoke(() => HandleCapturedRebindInput(bind));
+        };
+
+        _interceptor.RebindCancelled += () =>
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            BeginInvoke(() => CancelKeyRebind(silent: false));
+        };
+
         _router.StatusNotification += msg =>
         {
             if (IsDisposed || !IsHandleCreated) return;
@@ -321,7 +356,7 @@ public sealed class MainForm : Form
             BuildDualKbmPage(),
             BuildRemoteCoopPage(),
             BuildSettingsPage(),
-            BuildGuidePage()
+            BuildKeyBindingsPage()
         ];
         foreach (var p in _pages)
         {
@@ -455,7 +490,7 @@ public sealed class MainForm : Form
         _tabBar = new SegmentedTabBar
         {
             Dock = DockStyle.Fill,
-            Tabs = ["双柄监控", "本机双键", "远程串流", "手感设置", "键位攻略"]
+            Tabs = ["双柄监控", "本机双键", "远程串流", "手感设置", "键位设置"]
         };
         _tabBar.SelectedIndexChanged += (_, _) => ShowTabPage(_tabBar.SelectedIndex);
         strip.Controls.Add(_tabBar, 0, 0);
@@ -495,6 +530,9 @@ public sealed class MainForm : Form
 
     private void ShowTabPage(int index)
     {
+        if (_recordingKeyAction.HasValue && index != 4)
+            CancelKeyRebind(silent: true);
+
         for (int i = 0; i < _pages.Length; i++)
             _pages[i].Visible = i == index;
 
@@ -769,7 +807,7 @@ public sealed class MainForm : Form
         _btnMonitorJump = new ModernButton
         {
             Dock = DockStyle.Fill,
-            Text = "键位攻略 →",
+            Text = "键位设置 →",
             ShowLeadingDot = false,
             UseElevatedSurface = true,
             AccentColor = UiTheme.CodyBlue,
@@ -1232,7 +1270,7 @@ public sealed class MainForm : Form
         var btnRemoteGuide = new ModernButton
         {
             Dock = DockStyle.Fill,
-            Text = "键位攻略 →",
+            Text = "键位设置 →",
             ShowLeadingDot = false,
             UseElevatedSurface = true,
             AccentColor = UiTheme.SuccessGreen,
@@ -1507,8 +1545,8 @@ public sealed class MainForm : Form
         return page;
     }
 
-    // ==================== 页 4：键位攻略 ====================
-    private Panel BuildGuidePage()
+    // ==================== 页 5：键位设置（可视化自定义改键 + 一键恢复默认） ====================
+    private Panel BuildKeyBindingsPage()
     {
         var page = new Panel { BackColor = UiTheme.CanvasBg };
         var grid = new TableLayoutPanel
@@ -1519,17 +1557,63 @@ public sealed class MainForm : Form
             RowCount = 2
         };
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, S(108)));
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, S(54)));
         grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         page.Controls.Add(grid);
 
-        _stepGuide = new StepGuideCard
+        // 顶部状态提示 + 一键恢复默认按钮
+        var topCard = new RoundedCard
         {
             Dock = DockStyle.Fill,
-            Margin = new Padding(0, 0, 0, S(12))
+            CornerRadius = 11f,
+            Margin = new Padding(0, 0, 0, S(10)),
+            Padding = UiTheme.ScalePadding(this, 16, 6, 12, 6)
         };
-        grid.Controls.Add(_stepGuide, 0, 0);
+        var topGrid = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            BackColor = UiTheme.CardBg,
+            ColumnCount = 2,
+            RowCount = 1
+        };
+        topGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        topGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(116)));
+        topGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
+        _lblKeyBindHint = new Label
+        {
+            Dock = DockStyle.Fill,
+            Text = "点击任意键帽即可自定义改键（支持键盘与鼠标按键），重复键位自动互换。",
+            Font = new Font(UiTheme.FontFamilyName, 8.7f, FontStyle.Bold),
+            ForeColor = UiTheme.TextSecondary,
+            TextAlign = ContentAlignment.MiddleLeft,
+            AutoEllipsis = true,
+            BackColor = UiTheme.CardBg
+        };
+        _toolTip.SetToolTip(
+            _lblKeyBindHint,
+            "单人切控、本机双键、远程串流共用主控键位；\n录入期间按 Esc 可取消，按键盘键或鼠标右键/中键/侧键即生效，再次点击闪烁键帽可绑定为鼠标左键。");
+
+        _btnResetKeyBindings = new ModernButton
+        {
+            Dock = DockStyle.Fill,
+            Text = "恢复默认",
+            ShowLeadingDot = false,
+            UseElevatedSurface = true,
+            AccentColor = UiTheme.AmberWarn,
+            CornerRadius = 8f,
+            Font = new Font(UiTheme.FontFamilyName, 8.5f, FontStyle.Bold),
+            Margin = new Padding(S(8), S(2), 0, S(2))
+        };
+        _btnResetKeyBindings.Click += (_, _) => ResetKeyBindingsToDefault();
+        _toolTip.SetToolTip(_btnResetKeyBindings, "一键将全部主控键位、切控热键与副手微操恢复为出厂默认映射");
+
+        topGrid.Controls.Add(_lblKeyBindHint, 0, 0);
+        topGrid.Controls.Add(_btnResetKeyBindings, 1, 0);
+        topCard.Controls.Add(topGrid);
+        grid.Controls.Add(topCard, 0, 0);
+
+        // 三列对称交互式键位卡片（零滚动条、一屏完整改键）
         var mapGrid = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
@@ -1543,147 +1627,234 @@ public sealed class MainForm : Form
         mapGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         grid.Controls.Add(mapGrid, 0, 1);
 
-        _cardControl = new KeyMapCard { Dock = DockStyle.Fill, Margin = new Padding(0, 0, S(6), 0) };
-        _cardMain = new KeyMapCard { Dock = DockStyle.Fill, Margin = new Padding(S(4), 0, S(4), 0) };
-        _cardSecondary = new KeyMapCard { Dock = DockStyle.Fill, Margin = new Padding(S(6), 0, 0, 0) };
+        _cardKeyMoveMouse = new InteractiveKeyMapCard { Dock = DockStyle.Fill, Margin = new Padding(0, 0, S(6), 0) };
+        _cardKeyActions = new InteractiveKeyMapCard { Dock = DockStyle.Fill, Margin = new Padding(S(4), 0, S(4), 0) };
+        _cardKeyExtra = new InteractiveKeyMapCard { Dock = DockStyle.Fill, Margin = new Padding(S(6), 0, 0, 0) };
 
-        mapGrid.Controls.Add(_cardControl, 0, 0);
-        mapGrid.Controls.Add(_cardMain, 1, 0);
-        mapGrid.Controls.Add(_cardSecondary, 2, 0);
+        _cardKeyMoveMouse.ActionClicked += StartKeyRebind;
+        _cardKeyActions.ActionClicked += StartKeyRebind;
+        _cardKeyExtra.ActionClicked += StartKeyRebind;
+        _cardKeyMoveMouse.BlankAreaClicked += () => { if (_recordingKeyAction.HasValue) CancelKeyRebind(silent: true); };
+        _cardKeyActions.BlankAreaClicked += () => { if (_recordingKeyAction.HasValue) CancelKeyRebind(silent: true); };
+        _cardKeyExtra.BlankAreaClicked += () => { if (_recordingKeyAction.HasValue) CancelKeyRebind(silent: true); };
+        _lblKeyBindHint.MouseDown += (_, _) => { if (_recordingKeyAction.HasValue) CancelKeyRebind(silent: true); };
+        _cardKeyExtra.HeaderTabChanged += tab =>
+        {
+            if (_recordingKeyAction.HasValue)
+                CancelKeyRebind(silent: true);
+            _keyExtraTabIndex = tab;
+            RefreshKeyBindingsUi();
+        };
 
-        ApplyGuideMode(OperatingMode.SinglePlayerSwitch);
+        mapGrid.Controls.Add(_cardKeyMoveMouse, 0, 0);
+        mapGrid.Controls.Add(_cardKeyActions, 1, 0);
+        mapGrid.Controls.Add(_cardKeyExtra, 2, 0);
+
+        RefreshKeyBindingsUi();
         return page;
     }
 
-    private void ApplyGuideMode(OperatingMode mode)
+    private void StartKeyRebind(BindableAction action)
     {
-        if (_guideRenderedMode == mode) return;
-        _guideRenderedMode = mode;
+        if (_interceptor.Binder.IsPairing)
+            _interceptor.CancelDualPairing();
 
-        if (mode == OperatingMode.RemoteCoop)
+        _recordingKeyAction = action;
+        _keyBindFeedbackText = null;
+        _interceptor.StartRebindCapture();
+        RefreshKeyBindingsUi();
+    }
+
+    private void CancelKeyRebind(bool silent)
+    {
+        _recordingKeyAction = null;
+        _interceptor.CancelRebindCapture();
+        if (!silent)
         {
-            _stepGuide.Configure(
-            [
-                ("1", "好友连入串流", "通过 ToDesk / Parsec / Moonlight 连入", UiTheme.SuccessGreen),
-                ("2", "选角双向分流", "好友选键盘，本地按 F12 用手柄 #1 选角", UiTheme.CodyBlue),
-                ("3", "零驱动零串扰", "本地转手柄不拉光标，远端享原生键鼠", FollowCyan)
-            ]);
-
-            _cardControl.Configure("远程同乐热键", UiTheme.SuccessGreen,
-            [
-                ("F12", "本地手柄接管 ↔ 自由鼠标"),
-                ("Esc", "暂停菜单并释放鼠标"),
-                ("按住左 Alt", "临时释放本地自由鼠标"),
-                ("F10", "显示 / 隐藏 HUD 浮窗"),
-                ("Ctrl+Alt+F12", "紧急退出并归零手柄"),
-                ("已停用", "Tab/C/~/R/F2/F3 与侧键")
-            ]);
-
-            _cardMain.Configure("本地房主键位（手柄 #1）", UiTheme.CodyBlue,
-            [
-                ("W A S D", "移动 (左摇杆)"),
-                ("空格 / 回车", "跳跃 / 二段跳 / 确认 A"),
-                ("左 Shift", "冲刺 / 闪避 X"),
-                ("左Ctrl / Q", "蹲砸 / 取消 / 返回 B"),
-                ("E / F / G", "互动 Y / 抓钩 RB / LB"),
-                ("Backspace", "菜单返回 B"),
-                ("Caps / P", "快跑 L3 / 暂停 Start")
-            ]);
-
-            _cardSecondary.Configure("本地鼠标 & 远端通道", FollowCyan,
-            [
-                ("移动鼠标", "Raw Input 右摇杆（不拉光标）"),
-                ("左键 / 右键", "主技 RT / 瞄准 LT"),
-                ("鼠标中键", "查找队友 R3"),
-                ("远端 SendInput", "全自动直通游戏原生键鼠"),
-                ("暂停接管时", "本地键鼠会临时合入键鼠角色"),
-                ("虚拟 HID 串流", "请改切「本机双键」配对")
-            ]);
+            _keyBindFeedbackText = "已取消按键录入。";
+            _keyBindFeedbackColor = UiTheme.TextSecondary;
         }
-        else if (mode == OperatingMode.DualKbm)
+        RefreshKeyBindingsUi();
+    }
+
+    private void HandleCapturedRebindInput(InputBind bind)
+    {
+        if (!_recordingKeyAction.HasValue)
+            return;
+
+        BindableAction target = _recordingKeyAction.Value;
+        bool ok = _settings.KeyBindings.TryApplyBinding(target, bind, out string msg, out _);
+        if (!ok)
         {
-            _stepGuide.Configure(
-            [
-                ("1", "识别四台设备", "在「本机双键」页依次配对四台独立设备", FollowCyan),
-                ("2", "选角按 F12 接管", "进「选择角色」后按 F12，双方用各自键鼠选角", UiTheme.CodyBlue),
-                ("3", "确认双柄图标", "确保两侧均显示手柄图标，谁控科迪/小梅由选角决定", UiTheme.MayOrange)
-            ]);
+            // 被系统键或类型不匹配拒绝时继续保持录入，方便用户直接按另一个合法键
+            _keyBindFeedbackText = msg;
+            _keyBindFeedbackColor = UiTheme.DangerRed;
+            _interceptor.StartRebindCapture();
+            RefreshKeyBindingsUi();
+            return;
+        }
 
-            _cardControl.Configure("双人全局热键", FollowCyan,
-            [
-                ("F12", "双柄接管 ↔ 自由鼠标"),
-                ("Esc", "暂停菜单并释放鼠标"),
-                ("按住左 Alt", "临时释放桌面自由鼠标"),
-                ("F10", "显示 / 隐藏 HUD 浮窗"),
-                ("Ctrl+Alt+F12", "紧急退出并归零双柄"),
-                ("已停用", "Tab/C/~/R/F2/F3 与侧键")
-            ]);
+        _recordingKeyAction = null;
+        _settings.Save();
+        _router.Settings = _settings;
+        _router.ForceResetAll(msg);
 
-            _cardMain.Configure("P1 / P2 通用键盘", UiTheme.CodyBlue,
-            [
-                ("W A S D", "移动 (各自左摇杆)"),
-                ("空格 / 回车", "跳跃 / 二段跳 / 确认 A"),
-                ("左 Shift", "冲刺 / 闪避 X"),
-                ("左Ctrl / Q", "蹲砸 / 取消 / 返回 B"),
-                ("E / F / G", "互动 Y / 抓钩 RB / LB"),
-                ("Backspace", "菜单返回 B"),
-                ("Caps / P", "快跑 L3 / 暂停 Start")
-            ]);
+        _keyBindFeedbackText = msg;
+        _keyBindFeedbackColor = UiTheme.SuccessGreen;
+        _lblLastNotice.Text = $"[{DateTime.Now:HH:mm:ss}] {msg}";
+        SyncMonitorHotkeyHints();
+        RefreshKeyBindingsUi();
+    }
 
-            _cardSecondary.Configure("P1 / P2 通用鼠标", UiTheme.MayOrange,
-            [
-                ("移动鼠标", "独立右摇杆转视角"),
-                ("鼠标左键", "章节主能力 RT"),
-                ("鼠标右键", "瞄准 LT (各自独立降敏)"),
-                ("鼠标中键", "查找队友 R3"),
-                ("鼠标侧键", "双人模式已停用"),
-                ("断线保护", "拔出设备立即归零暂停")
-            ]);
+    private void ResetKeyBindingsToDefault()
+    {
+        if (_recordingKeyAction.HasValue)
+            CancelKeyRebind(silent: true);
+
+        _settings.KeyBindings.ResetToDefaults();
+        _settings.Save();
+        _router.Settings = _settings;
+        _router.ForceResetAll("已恢复出厂默认键位映射");
+
+        _keyBindFeedbackText = "已恢复默认键位映射（同步生效于全部模式与顶部 HUD）。";
+        _keyBindFeedbackColor = UiTheme.SuccessGreen;
+        _lblLastNotice.Text = $"[{DateTime.Now:HH:mm:ss}] 已恢复默认键位映射。";
+        SyncMonitorHotkeyHints();
+        RefreshKeyBindingsUi();
+    }
+
+    private void SyncMonitorHotkeyHints()
+    {
+        var b = _settings.KeyBindings;
+        _btnSwitchPlayer.HotkeyHint = b.SwitchPlayer.ToCompactName();
+        _btnFollowMode.HotkeyHint = b.ToggleFollow.ToCompactName();
+        _btnSyncMode.HotkeyHint = b.ToggleSync.ToCompactName();
+        _btnClearLocks.HotkeyHint = b.ClearLocks.ToCompactName();
+    }
+
+    private KeyBindRowItem MakeBindRow(BindableAction action, string label)
+    {
+        var b = _settings.KeyBindings;
+        return new KeyBindRowItem(
+            action,
+            label,
+            b.Get(action).ToDisplayName(),
+            b.IsCustomized(action),
+            IsReadOnly: false);
+    }
+
+    private void RefreshKeyBindingsUi()
+    {
+        if (_cardKeyMoveMouse is null) return;
+
+        int customCount = _settings.KeyBindings.CountCustomized();
+        _btnResetKeyBindings.IsActive = customCount > 0;
+
+        if (_recordingKeyAction.HasValue)
+        {
+            var meta = KeyBindingsConfig.GetMeta(_recordingKeyAction.Value);
+            if (!string.IsNullOrEmpty(_keyBindFeedbackText))
+            {
+                _lblKeyBindHint.Text = _keyBindFeedbackText;
+                _lblKeyBindHint.ForeColor = _keyBindFeedbackColor;
+            }
+            else
+            {
+                _lblKeyBindHint.Text = meta.AllowsMouse
+                    ? $"正在录入「{meta.ShortLabel}」：请按新键盘键或鼠标键（再点闪烁键帽设为鼠标左键 · Esc 取消）"
+                    : $"正在录入「{meta.ShortLabel}」：请按下新的键盘按键（Esc 取消）";
+                _lblKeyBindHint.ForeColor = UiTheme.AmberText;
+            }
+        }
+        else if (!string.IsNullOrEmpty(_keyBindFeedbackText))
+        {
+            _lblKeyBindHint.Text = _keyBindFeedbackText;
+            _lblKeyBindHint.ForeColor = _keyBindFeedbackColor;
+        }
+        else if (customCount > 0)
+        {
+            _lblKeyBindHint.Text = $"已自定义 {customCount} 项键位（实时同步至全部模式与顶部 HUD），点击键帽可继续调整。";
+            _lblKeyBindHint.ForeColor = FollowCyan;
         }
         else
         {
-            _stepGuide.Configure(
-            [
-                ("1", "先进选人界面", "保持自由鼠标，进「本地游玩 → 选择角色」", UiTheme.SuccessGreen),
-                ("2", "按 F12 开启接管", "A/D 移左侧按空格选 P1，再按 Tab 选 P2", UiTheme.CodyBlue),
-                ("3", "确认双柄图标", "确保两人均显示手柄图标，按 Esc 可释放鼠标", UiTheme.MayOrange)
-            ]);
+            _lblKeyBindHint.Text = "点击任意键帽即可自定义改键（支持键盘与鼠标按键），重复键位自动互换。";
+            _lblKeyBindHint.ForeColor = UiTheme.TextSecondary;
+        }
 
-            _cardControl.Configure("核心切控热键", UiTheme.SyncPurple,
+        _cardKeyMoveMouse.Configure(
+            "移动 & 鼠标功能",
+            UiTheme.CodyBlue,
             [
-                ("Tab / 侧键1", "瞬切角色 (P1 ↔ P2)"),
-                ("F2 / F3", "贴身跟随 / 一键拉队友"),
-                ("C / 侧键2", "锁键并切人 (保持动作)"),
-                ("~ (波浪键)", "开关双人同步 (P1+P2)"),
-                ("R", "一键清空全部锁键"),
-                ("F12", "自由鼠标 ↔ 双柄接管"),
-                ("左Alt / Esc", "临时释放鼠标 / 进菜单自动释放"),
-                ("F10", "显示 / 隐藏 HUD 浮窗")
-            ]);
+                MakeBindRow(BindableAction.MoveUp, "向上移动 (LS ↑)"),
+                MakeBindRow(BindableAction.MoveDown, "向下移动 (LS ↓)"),
+                MakeBindRow(BindableAction.MoveLeft, "向左移动 (LS ←)"),
+                MakeBindRow(BindableAction.MoveRight, "向右移动 (LS →)"),
+                MakeBindRow(BindableAction.RightTrigger, "章节主能力 (RT)"),
+                MakeBindRow(BindableAction.LeftTrigger, "瞄准 / 副能力 (LT)"),
+                MakeBindRow(BindableAction.RightThumb, "查找队友 (R3)"),
+                MakeBindRow(BindableAction.LeftThumb, "快跑 (L3)"),
+                MakeBindRow(BindableAction.Start, "暂停菜单 (Start)")
+            ],
+            _recordingKeyAction);
 
-            _cardMain.Configure("主手键位（当前角色）", UiTheme.CodyBlue,
+        _cardKeyActions.Configure(
+            "主控动作键位",
+            FollowCyan,
             [
-                ("W A S D", "移动 (左摇杆)"),
-                ("移动鼠标", "视角 / 瞄准 (右摇杆)"),
-                ("左键 / 右键", "主技 RT / 瞄准 LT"),
-                ("空格 / 回车", "跳跃 / 二段跳 / 确认 A"),
-                ("左 Shift", "冲刺 / 闪避 X"),
-                ("左Ctrl / Q", "蹲砸 / 取消 / 返回 B"),
-                ("E / F / G", "互动 Y / 抓钩 RB / LB"),
-                ("中键 / Caps", "找队友 R3 / 快跑 L3")
-            ]);
+                MakeBindRow(BindableAction.ButtonA, "跳跃 / 确认 (A)"),
+                MakeBindRow(BindableAction.ButtonX, "冲刺 / 闪避 (X)"),
+                MakeBindRow(BindableAction.ButtonB, "蹲砸 / 取消 (B)"),
+                MakeBindRow(BindableAction.ButtonBAlt, "蹲砸备用 (B)"),
+                MakeBindRow(BindableAction.ButtonY, "互动 / 机关 (Y)"),
+                MakeBindRow(BindableAction.RightShoulder, "绳索抓钩 (RB)"),
+                MakeBindRow(BindableAction.LeftShoulder, "辅助技能 (LB)"),
+                new KeyBindRowItem(null, "视角 / 瞄准 (RS)", "移动鼠标", false, true),
+                new KeyBindRowItem(null, "菜单确认 / 返回", "回车 / 退格", false, true)
+            ],
+            _recordingKeyAction);
 
-            _cardSecondary.Configure("副手微操（另一角色）", UiTheme.MayOrange,
-            [
-                ("方向键 ↑↓←→", "独立移动另一名角色"),
-                ("Num 0", "跳跃 (A)"),
-                ("Num +", "章节主能力 (RT)"),
-                ("Num Enter", "章节副能力 / 瞄准 (LT)"),
-                ("Delete", "互动 / 机关 (Y)"),
-                ("End", "绳索抓钩 (RB)"),
-                ("右 Shift", "冲刺 / 闪避 (X)"),
-                ("右 Ctrl", "下蹲 / 空中下砸 (B)")
-            ]);
+        if (_keyExtraTabIndex == 0)
+        {
+            _cardKeyExtra.Configure(
+                "单人热键",
+                UiTheme.SyncPurple,
+                [
+                    MakeBindRow(BindableAction.SwitchPlayer, "瞬切角色"),
+                    MakeBindRow(BindableAction.LockAndSwitch, "锁键并切人"),
+                    MakeBindRow(BindableAction.ToggleSync, "双人同步"),
+                    MakeBindRow(BindableAction.ClearLocks, "清空锁键"),
+                    MakeBindRow(BindableAction.ToggleFollow, "贴身跟随"),
+                    MakeBindRow(BindableAction.SummonTeammate, "一键拉队友"),
+                    new KeyBindRowItem(null, "接管 / 暂停（固定）", "F12", false, true),
+                    new KeyBindRowItem(null, "隐藏浮窗（固定）", "F10", false, true),
+                    new KeyBindRowItem(null, "临时释放鼠标", "按住左 Alt", false, true)
+                ],
+                _recordingKeyAction,
+                headerTabs: ["热键", "副手"],
+                selectedHeaderTab: 0);
+        }
+        else
+        {
+            _cardKeyExtra.Configure(
+                "副手微操",
+                UiTheme.MayOrange,
+                [
+                    MakeBindRow(BindableAction.SecondaryMoveUp, "副手向上"),
+                    MakeBindRow(BindableAction.SecondaryMoveDown, "副手向下"),
+                    MakeBindRow(BindableAction.SecondaryMoveLeft, "副手向左"),
+                    MakeBindRow(BindableAction.SecondaryMoveRight, "副手向右"),
+                    MakeBindRow(BindableAction.SecondaryA, "副手跳跃 (A)"),
+                    MakeBindRow(BindableAction.SecondaryX, "副手冲刺 (X)"),
+                    MakeBindRow(BindableAction.SecondaryB, "副手蹲砸 (B)"),
+                    MakeBindRow(BindableAction.SecondaryY, "副手互动 (Y)"),
+                    MakeBindRow(BindableAction.SecondaryRB, "副手抓钩 (RB)"),
+                    MakeBindRow(BindableAction.SecondaryRT, "副手主技 (RT)"),
+                    MakeBindRow(BindableAction.SecondaryLT, "副手副技 (LT)")
+                ],
+                _recordingKeyAction,
+                headerTabs: ["热键", "副手"],
+                selectedHeaderTab: 1);
         }
     }
 
@@ -1786,7 +1957,6 @@ public sealed class MainForm : Form
 
         _interceptor.SyncDualBindingState();
         SyncCoopToggleStates();
-        ApplyGuideMode(mode);
         UpdateDriverPill(_gamepadManager.ActiveGamepadCount);
         RefreshUi();
     }
@@ -1873,7 +2043,8 @@ public sealed class MainForm : Form
         }
 
         SyncCoopToggleStates();
-        ApplyGuideMode(_settings.OperatingMode);
+        SyncMonitorHotkeyHints();
+        RefreshKeyBindingsUi();
     }
 
     private void OnSettingChanged()
@@ -1969,7 +2140,6 @@ public sealed class MainForm : Form
         var opMode = snap.OperatingMode;
         Color nextDotColor;
 
-        ApplyGuideMode(opMode);
         UpdateDriverPill(snap.ActiveGamepadCount);
 
         bool wantSingle = opMode == OperatingMode.SinglePlayerSwitch;
@@ -1985,7 +2155,7 @@ public sealed class MainForm : Form
             {
                 OperatingMode.DualKbm => "本机双键 →",
                 OperatingMode.RemoteCoop => "远程串流 →",
-                _ => "键位攻略 →"
+                _ => "键位设置 →"
             };
         }
 
@@ -2260,7 +2430,7 @@ public sealed class MainForm : Form
         }
 
         if (_hudForm.Visible)
-            _hudForm.UpdateTelemetry(snap, _settings.ShowHudKeyHints);
+            _hudForm.UpdateTelemetry(snap, _settings.ShowHudKeyHints, _settings.KeyBindings);
 
         string diag = _interceptor.LastDiagnostic;
         if (!string.IsNullOrEmpty(diag) && diag != "等待输入事件..." && _lblLastNotice.Text != diag)

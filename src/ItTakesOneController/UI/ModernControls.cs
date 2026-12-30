@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
+using ItTakesOneController.Config;
 
 namespace ItTakesOneController.UI;
 
@@ -953,6 +954,351 @@ internal sealed class StepGuideCard : Control
             var descRect = new RectangleF(x + 12f * s, padY + 38f * s, colW - 24f * s, colH - 44f * s);
             using var descBrush = new SolidBrush(UiTheme.TextSecondary);
             g.DrawString(desc, descFont, descBrush, descRect);
+        }
+    }
+}
+
+internal readonly record struct KeyBindRowItem(
+    BindableAction? Action,
+    string Label,
+    string KeyText,
+    bool IsCustomized,
+    bool IsReadOnly);
+
+/// <summary>
+/// 交互式键位映射分组卡片：支持悬停高亮、点击录入新键、闪烁等待态与可选右上角微型子页切换。
+/// </summary>
+internal sealed class InteractiveKeyMapCard : Control
+{
+    private string _title = string.Empty;
+    private Color _accent = UiTheme.CodyBlue;
+    private KeyBindRowItem[] _items = [];
+    private BindableAction? _recordingAction;
+    private string[] _headerTabs = [];
+    private int _selectedHeaderTab;
+    private int _hoverRowIndex = -1;
+    private int _hoverHeaderTab = -1;
+    private RectangleF[] _rowRects = [];
+    private RectangleF[] _capRects = [];
+    private RectangleF[] _headerTabRects = [];
+
+    public event Action<BindableAction>? ActionClicked;
+    public event Action<int>? HeaderTabChanged;
+    public event Action? BlankAreaClicked;
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public int SelectedHeaderTab
+    {
+        get => _selectedHeaderTab;
+        set
+        {
+            if (_selectedHeaderTab != value)
+            {
+                _selectedHeaderTab = value;
+                Invalidate();
+            }
+        }
+    }
+
+    public void Configure(
+        string title,
+        Color accent,
+        KeyBindRowItem[] items,
+        BindableAction? recordingAction,
+        string[]? headerTabs = null,
+        int selectedHeaderTab = 0)
+    {
+        _title = title;
+        _accent = accent;
+        _items = items;
+        _recordingAction = recordingAction;
+        _headerTabs = headerTabs ?? [];
+        _selectedHeaderTab = selectedHeaderTab;
+        Invalidate();
+    }
+
+    public bool IsScreenPointOverRecordingKeycap(Point screenPt)
+    {
+        if (_recordingAction is null || !Visible || IsDisposed) return false;
+        Point client = PointToClient(screenPt);
+        for (int i = 0; i < _items.Length && i < _capRects.Length; i++)
+        {
+            if (_items[i].Action == _recordingAction)
+                return _capRects[i].Contains(client);
+        }
+        return false;
+    }
+
+    public InteractiveKeyMapCard()
+    {
+        DoubleBuffered = true;
+        SetStyle(ControlStyles.AllPaintingInWmPaint
+                 | ControlStyles.OptimizedDoubleBuffer
+                 | ControlStyles.UserPaint
+                 | ControlStyles.ResizeRedraw, true);
+    }
+
+    protected override void OnPaintBackground(PaintEventArgs e)
+    {
+        using var parentBg = new SolidBrush(Parent?.BackColor ?? UiTheme.CanvasBg);
+        e.Graphics.FillRectangle(parentBg, ClientRectangle);
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        int nextTab = -1;
+        for (int i = 0; i < _headerTabRects.Length; i++)
+        {
+            if (_headerTabRects[i].Contains(e.Location))
+            {
+                nextTab = i;
+                break;
+            }
+        }
+
+        int nextRow = -1;
+        if (nextTab < 0)
+        {
+            for (int i = 0; i < _rowRects.Length && i < _items.Length; i++)
+            {
+                if (!_items[i].IsReadOnly && _items[i].Action.HasValue && _rowRects[i].Contains(e.Location))
+                {
+                    nextRow = i;
+                    break;
+                }
+            }
+        }
+
+        Cursor = (nextTab >= 0 || nextRow >= 0) ? Cursors.Hand : Cursors.Default;
+        if (nextTab != _hoverHeaderTab || nextRow != _hoverRowIndex)
+        {
+            _hoverHeaderTab = nextTab;
+            _hoverRowIndex = nextRow;
+            Invalidate();
+        }
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        Cursor = Cursors.Default;
+        if (_hoverRowIndex != -1 || _hoverHeaderTab != -1)
+        {
+            _hoverRowIndex = -1;
+            _hoverHeaderTab = -1;
+            Invalidate();
+        }
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        if (e.Button != MouseButtons.Left) return;
+
+        for (int i = 0; i < _headerTabRects.Length; i++)
+        {
+            if (_headerTabRects[i].Contains(e.Location))
+            {
+                if (_selectedHeaderTab != i)
+                {
+                    _selectedHeaderTab = i;
+                    HeaderTabChanged?.Invoke(i);
+                    Invalidate();
+                }
+                return;
+            }
+        }
+
+        for (int i = 0; i < _rowRects.Length && i < _items.Length; i++)
+        {
+            if (!_items[i].IsReadOnly && _items[i].Action is BindableAction act && _rowRects[i].Contains(e.Location))
+            {
+                ActionClicked?.Invoke(act);
+                return;
+            }
+        }
+
+        BlankAreaClicked?.Invoke();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+
+        float s = UiTheme.GetScale(this);
+        var rect = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+        using var path = UiTheme.CreateRoundedRect(rect, 12f * s);
+        using var bg = new SolidBrush(UiTheme.CardBg);
+        g.FillPath(bg, path);
+        using var border = new Pen(UiTheme.BorderSubtle, 1f);
+        g.DrawPath(border, path);
+
+        float padX = 14f * s;
+        float headerH = 38f * s;
+
+        // 标题左侧彩色细条
+        var barRect = new RectangleF(padX, 12f * s, 3.5f * s, 15f * s);
+        using var barPath = UiTheme.CreateRoundedRect(barRect, 2f * s);
+        using var barBrush = new SolidBrush(_accent);
+        g.FillPath(barBrush, barPath);
+
+        using var titleFont = new Font(UiTheme.FontFamilyName, 9.3f, FontStyle.Bold);
+        using var titleBrush = new SolidBrush(UiTheme.TextPrimary);
+        g.DrawString(_title, titleFont, titleBrush, padX + 10f * s, 10f * s);
+
+        // 右上角可选微型切换胶囊（例如「热键 | 副手」）
+        if (_headerTabs.Length > 0)
+        {
+            _headerTabRects = new RectangleF[_headerTabs.Length];
+            float tabW = 42f * s;
+            float tabH = 22f * s;
+            float totalW = tabW * _headerTabs.Length + 4f * s;
+            var groupRect = new RectangleF(Width - padX - totalW, (headerH - tabH) / 2f - 1f * s, totalW, tabH);
+            using var gPath = UiTheme.CreateRoundedRect(groupRect, 7f * s);
+            using var gBg = new SolidBrush(UiTheme.InputBg);
+            g.FillPath(gBg, gPath);
+            using var gPen = new Pen(UiTheme.BorderSubtle, 1f);
+            g.DrawPath(gPen, gPath);
+
+            using var tabFont = new Font(UiTheme.FontFamilyName, 7.8f, FontStyle.Bold);
+            using var sfTab = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap };
+
+            for (int i = 0; i < _headerTabs.Length; i++)
+            {
+                var tr = new RectangleF(groupRect.X + 2f * s + i * tabW, groupRect.Y + 2f * s, tabW, tabH - 4f * s);
+                _headerTabRects[i] = tr;
+                bool active = i == _selectedHeaderTab;
+                bool hov = i == _hoverHeaderTab;
+                if (active || hov)
+                {
+                    using var tp = UiTheme.CreateRoundedRect(tr, 5f * s);
+                    using var tbg = new SolidBrush(active ? UiTheme.WithAlpha(_accent, 48) : UiTheme.HoverBg);
+                    g.FillPath(tbg, tp);
+                    if (active)
+                    {
+                        using var tpen = new Pen(UiTheme.WithAlpha(_accent, 155), 1f);
+                        g.DrawPath(tpen, tp);
+                    }
+                }
+                using var tb = new SolidBrush(active ? UiTheme.TextPrimary : UiTheme.TextMuted);
+                g.DrawString(_headerTabs[i], tabFont, tb, tr, sfTab);
+            }
+        }
+        else
+        {
+            _headerTabRects = [];
+        }
+
+        using var sepPen = new Pen(UiTheme.Divider, 1f);
+        g.DrawLine(sepPen, padX, headerH, Width - padX, headerH);
+
+        if (_items.Length == 0)
+        {
+            _rowRects = [];
+            _capRects = [];
+            return;
+        }
+
+        _rowRects = new RectangleF[_items.Length];
+        _capRects = new RectangleF[_items.Length];
+
+        float bodyTop = headerH + 6f * s;
+        float bodyH = Height - bodyTop - 8f * s;
+        float rowH = bodyH / _items.Length;
+        bool compact = _items.Length >= 10;
+
+        using var labelFont = new Font(UiTheme.FontFamilyName, compact ? 8.1f : 8.5f, FontStyle.Regular);
+        using var keyFont = new Font(UiTheme.FontFamilyName, compact ? 7.7f : 8.0f, FontStyle.Bold);
+        using var sfLabel = new StringFormat
+        {
+            Alignment = StringAlignment.Near,
+            LineAlignment = StringAlignment.Center,
+            Trimming = StringTrimming.EllipsisCharacter,
+            FormatFlags = StringFormatFlags.NoWrap
+        };
+        using var sfKey = new StringFormat
+        {
+            Alignment = StringAlignment.Center,
+            LineAlignment = StringAlignment.Center,
+            Trimming = StringTrimming.EllipsisCharacter,
+            FormatFlags = StringFormatFlags.NoWrap
+        };
+
+        for (int i = 0; i < _items.Length; i++)
+        {
+            var item = _items[i];
+            float y = bodyTop + i * rowH;
+            var rowRect = new RectangleF(padX - 4f * s, y + 1f * s, Width - (padX - 4f * s) * 2f, rowH - 2f * s);
+            _rowRects[i] = rowRect;
+
+            bool isRecording = !item.IsReadOnly && item.Action.HasValue && _recordingAction == item.Action;
+            bool isHover = !item.IsReadOnly && i == _hoverRowIndex;
+
+            if (isRecording || isHover)
+            {
+                using var rPath = UiTheme.CreateRoundedRect(rowRect, 7f * s);
+                Color rFill = isRecording
+                    ? UiTheme.WithAlpha(UiTheme.AmberWarn, 24)
+                    : UiTheme.WithAlpha(UiTheme.SurfaceBg, 150);
+                using var rBg = new SolidBrush(rFill);
+                g.FillPath(rBg, rPath);
+            }
+
+            string capText = isRecording ? "请按键..." : item.KeyText;
+            var keySize = g.MeasureString(capText, keyFont);
+            float capW = Math.Min(Width * 0.44f, Math.Max(compact ? 58f * s : 64f * s, keySize.Width + 16f * s));
+            float capH = Math.Min(rowH - 4f * s, compact ? 21f * s : 24f * s);
+            var capRect = new RectangleF(Width - padX - capW, y + (rowH - capH) / 2f, capW, capH);
+            _capRects[i] = capRect;
+
+            Color capFill;
+            Color capBorder;
+            Color capTextColor;
+            if (isRecording)
+            {
+                capFill = UiTheme.WithAlpha(UiTheme.AmberWarn, 48);
+                capBorder = UiTheme.AmberWarn;
+                capTextColor = UiTheme.AmberText;
+            }
+            else if (item.IsReadOnly)
+            {
+                capFill = UiTheme.InputBg;
+                capBorder = UiTheme.Divider;
+                capTextColor = UiTheme.TextMuted;
+            }
+            else if (item.IsCustomized)
+            {
+                capFill = UiTheme.WithAlpha(_accent, isHover ? 54 : 36);
+                capBorder = UiTheme.WithAlpha(_accent, 185);
+                capTextColor = UiTheme.TextPrimary;
+            }
+            else
+            {
+                capFill = isHover ? UiTheme.HoverBg : UiTheme.SurfaceBg;
+                capBorder = isHover ? UiTheme.WithAlpha(_accent, 155) : UiTheme.BorderStrong;
+                capTextColor = UiTheme.TextPrimary;
+            }
+
+            using (var capPath = UiTheme.CreateRoundedRect(capRect, 6f * s))
+            using (var cBg = new SolidBrush(capFill))
+            using (var cPen = new Pen(capBorder, isRecording ? 1.3f * s : 1f))
+            {
+                g.FillPath(cBg, capPath);
+                g.DrawPath(cPen, capPath);
+            }
+
+            using var kBrush = new SolidBrush(capTextColor);
+            g.DrawString(capText, keyFont, kBrush, capRect, sfKey);
+
+            var lblRect = new RectangleF(padX, y, Math.Max(30f * s, capRect.Left - padX - 8f * s), rowH);
+            Color lblColor = isRecording
+                ? UiTheme.TextPrimary
+                : (item.IsReadOnly ? UiTheme.TextMuted : (item.IsCustomized ? UiTheme.TextPrimary : UiTheme.TextSecondary));
+            using var lBrush = new SolidBrush(lblColor);
+            g.DrawString(item.Label, labelFont, lBrush, lblRect, sfLabel);
         }
     }
 }

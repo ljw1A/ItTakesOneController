@@ -722,6 +722,25 @@ public sealed class DualPlayerRouter : IDisposable
         }
     }
 
+    /// <summary>在改键或恢复默认后立即归零全部进行中的按键与摇杆，防止旧映射键残留粘键。</summary>
+    public void ForceResetAll(string? reason = null)
+    {
+        lock (_stateLock)
+        {
+            _resetEpoch++;
+            ClearLiveInputsNoLock();
+            ClearDualLiveInputsNoLock(clearWaitRelease: true);
+            ResetMouseAccumNoLock();
+            ResetDualMouseAccumNoLock();
+            _lastP1 = GamepadState.Neutral;
+            _lastP2 = GamepadState.Neutral;
+        }
+
+        ResetSinkNeutralSafe();
+        if (!string.IsNullOrWhiteSpace(reason))
+            StatusNotification?.Invoke(reason);
+    }
+
     // ==================== 单人模式输入入口 ====================
 
     public void SetPrimaryButton(GamepadButtons button, bool isDown)
@@ -802,31 +821,15 @@ public sealed class DualPlayerRouter : IDisposable
 
     // ==================== 双人双键鼠独立槽位输入入口 ====================
 
-    public static bool TryMapDualGameplayKey(ScanKey key, out MoveDirections dir, out GamepadButtons btn)
-    {
-        dir = MoveDirections.None;
-        btn = GamepadButtons.None;
+    public static bool TryMapDualGameplayKey(ScanKey key, out MoveDirections dir, out GamepadButtons btn) =>
+        KeyBindingsConfig.Default.TryMapPrimaryKey(key, out dir, out btn, out _);
 
-        if (key == ScanKey.W) { dir = MoveDirections.Up; return true; }
-        if (key == ScanKey.S) { dir = MoveDirections.Down; return true; }
-        if (key == ScanKey.A) { dir = MoveDirections.Left; return true; }
-        if (key == ScanKey.D) { dir = MoveDirections.Right; return true; }
-
-        if (key == ScanKey.Space || key == ScanKey.Enter) { btn = GamepadButtons.A; return true; }
-        if (key == ScanKey.Backspace || key == ScanKey.LeftCtrl || key == ScanKey.Q) { btn = GamepadButtons.B; return true; }
-        if (key == ScanKey.LeftShift) { btn = GamepadButtons.X; return true; }
-        if (key == ScanKey.E) { btn = GamepadButtons.Y; return true; }
-        if (key == ScanKey.F) { btn = GamepadButtons.RightShoulder; return true; }
-        if (key == ScanKey.G) { btn = GamepadButtons.LeftShoulder; return true; }
-        if (key == ScanKey.CapsLock) { btn = GamepadButtons.LeftThumb; return true; }
-        if (key == ScanKey.P) { btn = GamepadButtons.Start; return true; }
-
-        return false;
-    }
+    public bool TryMapGameplayKey(ScanKey key, out MoveDirections dir, out GamepadButtons btn) =>
+        _settings.KeyBindings.TryMapPrimaryKey(key, out dir, out btn, out _);
 
     public void SetDualKey(PlayerSlot slot, ScanKey key, bool isDown)
     {
-        if (!TryMapDualGameplayKey(key, out var dir, out var btn))
+        if (!TryMapGameplayKey(key, out var dir, out var btn))
             return;
 
         int idx = (int)slot;
@@ -856,7 +859,7 @@ public sealed class DualPlayerRouter : IDisposable
 
     public void SetDualMouseButton(PlayerSlot slot, GamepadButtons button, bool isDown)
     {
-        if (button != GamepadButtons.RightTrigger && button != GamepadButtons.LeftTrigger && button != GamepadButtons.RightThumb)
+        if (button == GamepadButtons.None)
             return;
 
         int idx = (int)slot;
@@ -914,7 +917,7 @@ public sealed class DualPlayerRouter : IDisposable
 
     public void SetRemoteLocalKey(ScanKey key, bool isDown)
     {
-        if (!TryMapDualGameplayKey(key, out var dir, out var btn))
+        if (!TryMapGameplayKey(key, out var dir, out var btn))
             return;
 
         lock (_stateLock)
@@ -943,7 +946,7 @@ public sealed class DualPlayerRouter : IDisposable
 
     public void SetRemoteLocalMouseButton(GamepadButtons button, bool isDown)
     {
-        if (button != GamepadButtons.RightTrigger && button != GamepadButtons.LeftTrigger && button != GamepadButtons.RightThumb)
+        if (button == GamepadButtons.None)
             return;
 
         lock (_stateLock)
@@ -1070,7 +1073,7 @@ public sealed class DualPlayerRouter : IDisposable
 
         foreach (var key in _dualHeldKeys[idx])
         {
-            if (TryMapDualGameplayKey(key, out var kd, out var kb))
+            if (TryMapGameplayKey(key, out var kd, out var kb))
             {
                 move |= kd;
                 btns |= kb;
